@@ -107,3 +107,11 @@ test('when the user already owns /progress, the command registers under its own 
   expect(await drawn(ui)).toContain('Widget · feat')
   await ui.unmount()
 })
+
+test('the row still draws when the engine prefixes the text with the plugin name', async ($, on) => {
+  host(on)
+  await $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(row(`stainedglass: ${(await run($)).text}`))
+  expect(await drawn(ui)).toContain('Still to do')
+  await ui.unmount()
+})

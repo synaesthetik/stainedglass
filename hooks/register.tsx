@@ -770,7 +770,9 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => {
     if (!progressName || e.props.command !== progressName) return next(e)
-    const shown = (await read($, progress))?.[e.props.text]
+    const runs = (await read($, progress)) ?? {}
+    const stamp = Object.keys(runs).find(text => e.props.text.includes(text.split('\n')[0]!))
+    const shown = stamp ? runs[stamp] : undefined
     return shown ? drawProgress($, e, shown) : next(e)
   })
 
