@@ -1,6 +1,6 @@
 export type TaskStatus = 'pending' | 'in_progress' | 'completed'
 export type Task = { id: string; subject: string; activeForm?: string; status: TaskStatus; blockedBy: string[] }
-export type Progress = { title: string; blocks: unknown[]; ms: number; baseline: unknown; isRepo: boolean; prs?: { number: number; title: string; url: string; status: string }[] }
+export type Progress = { rows: unknown[]; ms: number }
 export type Counts = { read: number; cmd: number; edit: number; agent: number; web: number; failed: number }
 export type Finding = { title: string; tone: 'border' | 'ok' | 'warn' | 'bad' | 'ask' | 'plan' | 'find' | 'change' }
 export type Turn = {
@@ -16,6 +16,7 @@ export type Turn = {
   decision?: string
   prs: number[]
   branches: string[]
+  todos?: string[]
 }
 export type Choice = { key: string; label: string; detail?: string; recommended?: boolean }
 // One unit of a frame: a sentence, a list item's sentence, a table row, an option or a fenced block, drawn on
@@ -29,7 +30,7 @@ declare module 'claude-code' {
   interface PluginState {
     'stainedglass': {
       tasks: Shaped<Task[]>
-      progress: Shaped<Progress | null>
+      progress: Shaped<Record<string, Progress>>
       arc: Shaped<Turn[]>
       prose: boolean
     }

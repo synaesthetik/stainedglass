@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, Timer } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import type { Progress, Task, TaskStatus } from '../types'
 import { block, gaugeLine, parse, options, strip, testBar, TEXT_PROPS, titleLabel, wrap } from './draw'
@@ -11,9 +11,11 @@ import { inline, markdownPieces, urls } from './markdown'
 import type { Piece } from './markdown'
 import { splitSections } from './sections'
 import { gather } from './progress'
-import { arcBlocks, lead, recordReply, recordTool, sessionRefs, startTurn } from './arc'
+import { recordReply, recordTool, sessionRefs, startTurn } from './arc'
 import type { Turn } from './arc'
 import type { Io, Snapshot } from './progress'
+import { overview } from './overview'
+import type { Row } from './overview'
 import type { Tone } from './sections'
 
 const TOOL = 'mcp__stainedglass__show'
@@ -22,9 +24,8 @@ const QUIET_TOOLS = [TOOL, ...TASK_TOOLS]
 const OUTPUT_TAIL = 10
 const TONE_STYLE: Record<Tone, Style> = { border: 'frame', ok: 'ok', warn: 'risk', bad: 'bad', ask: 'decision', plan: 'plan', find: 'find', change: 'change' }
 
-const PROGRESS_PANE = 'progress'
-const REFRESH_MS = 5 * 60_000
-const progress = atom({ plugin: 'stainedglass', key: 'progress' } as const, null as Progress | null, { shape: 'progress-1' })
+const RUNS_KEPT = 8
+const progress = atom({ plugin: 'stainedglass', key: 'progress' } as const, {} as Record<string, Progress>, { shape: 'progress-2' })
 const arc = atom({ plugin: 'stainedglass', key: 'arc' } as const, [] as Turn[], { shape: 'arc-2' })
 // Whether replies raise the prose component this session. stainedglass writes false at session start; a mod
 // that wraps the units hooks state.set on this key and passes true, which also tells it replies are drawn
@@ -32,7 +33,6 @@ const arc = atom({ plugin: 'stainedglass', key: 'arc' } as const, [] as Turn[], 
 const raisesProse = atom({ plugin: 'stainedglass', key: 'prose' } as const, false)
 const PROGRESS_NAMES = ['progress', 'stainedglass-progress']
 let progressName: string | undefined
-let refreshTimer: Timer | undefined
 
 const hostIo = ($: EngineInterface): Io => ({
   read: path => $.fs.read(path).catch(() => null),
@@ -47,47 +47,42 @@ const hostIo = ($: EngineInterface): Io => ({
   },
 })
 
-async function refreshProgress($: EngineInterface, isNewBaseline: boolean) {
+const unmark = (s: string) => s.replace(/\{\w+:([^{}]*)\}/g, '$1')
+
+function progressText(rows: Row[], at: number): string {
+  const banner = rows[0]?.block as { title?: string } | undefined
+  const left = rows.find(r => r.block?.type === 'box' && r.block.title === 'Still to do')?.block as { lines?: string[] } | undefined
+  const prs = rows.flatMap(r => (r.prs ? r.prs.map(p => `- ${r.title}: [#${p.number}](${p.url}) ${p.title}`) : []))
+  return [`**Progress** · ${banner?.title ?? ''} · ${new Date(at).toISOString().slice(11, 19)}Z`, ...(left?.lines ?? []).map(l => `- ${unmark(l)}`), ...prs].join('\n')
+}
+
+async function runProgress($: EngineInterface) {
   const started = await $.clock.now()
   const root = await $.session.cwd()
   const key = `progress:${root}`
-  const shown = await read($, progress)
-  if (!shown) {
-    const last = (await $.store.get(`${key}:last`)) as Progress | undefined
-    if (last) await update($, progress, () => last)
-  }
-  const prev = ((isNewBaseline ? await $.store.get(key) : shown?.baseline) ?? null) as Snapshot | null
-  const out = await gather(root, hostIo($), new Date(started), prev, sessionRefs(await read($, arc)))
-  const next: Progress = { title: out.title, blocks: out.blocks, ms: (await $.clock.now()) - started, baseline: prev, isRepo: out.isRepo, prs: out.prs }
-  if (isNewBaseline) await $.store.set(key, out.snap)
-  await $.store.set(`${key}:last`, next)
-  await update($, progress, () => next)
-  return out
+  const turns = await read($, arc)
+  const prev = ((await $.store.get(key)) ?? null) as Snapshot | null
+  const { snap, ...repo } = await gather(root, hostIo($), new Date(started), prev, sessionRefs(turns))
+  await $.store.set(key, snap)
+  const rows = overview(repo.isRepo ? repo : null, turns, await read($, tasks), started)
+  const text = progressText(rows, started)
+  const shown: Progress = { rows, ms: (await $.clock.now()) - started }
+  await update($, progress, runs => Object.fromEntries([...Object.entries(runs ?? {}), [text, shown] as const].slice(-RUNS_KEPT)))
+  return text
 }
 
-const REPO_GLANCE = ['banner', 'Open pull requests']
-
-function composeProgress(shown: Progress | null, turns: Turn[], now: number, cols: number): Block[] {
-  const repo = shown?.isRepo ? (shown.blocks as Block[]) : []
-  if (!turns.length || lead(turns) === 'project') return [...repo, ...arcBlocks(turns, now, 'compact', cols)]
-  const glance = repo.filter(b => REPO_GLANCE.includes(b.type === 'banner' ? 'banner' : String((b as { title?: string }).title)))
-  return [...arcBlocks(turns, now, 'full', cols), ...glance]
-}
-
-function drawProgress($: EngineInterface, e: any, shown: Progress | null, turns: Turn[], now: number) {
-  const { Box, Text, Button, Link } = $.ui.resolve(e) as any
-  const outer = Math.max(40, (e.props?.bodyColumns ?? 100) - 2)
-  const blocks = composeProgress(shown, turns, now, outer)
-  if (!blocks.length) return <Text dimColor>Loading progress…</Text>
+function drawProgress($: EngineInterface, e: any, shown: Progress) {
+  const { Box, Text, Link } = $.ui.resolve(e) as any
+  const outer = outerOf(e)
   const segs = (line: Line) => merged(line).map(seg => (seg.style ? <Text {...TEXT_PROPS[seg.style]}>{seg.text}</Text> : seg.text))
-  const parts = blocks.map((b, i) => {
+  const parts = (shown.rows as Row[]).map((r, i) => {
     const gap = i ? <Text> </Text> : null
-    if (b.type === 'kv' && b.title === 'Open pull requests' && shown?.prs?.length)
+    if (r.prs)
       return (
         <Box flexDirection="column">
           {gap}
-          <Text {...TEXT_PROPS.heading}>Open pull requests</Text>
-          {shown.prs.map(pr => (
+          <Text {...TEXT_PROPS.heading}>{r.title}</Text>
+          {r.prs.map(pr => (
             <Box flexDirection="row">
               <Link href={pr.url} label={`#${pr.number}`} />
               <Text wrap="truncate-end">
@@ -101,17 +96,14 @@ function drawProgress($: EngineInterface, e: any, shown: Progress | null, turns:
     return (
       <Box flexDirection="column">
         {gap}
-        {paint($, e, block(b, outer))}
+        {paint($, e, block(r.block!, outer))}
       </Box>
     )
   })
   return (
     <Box flexDirection="column">
       {parts}
-      {shown ? paint($, e, [[], [{ text: `fetched in ${shown.ms}ms · refreshes every ${REFRESH_MS / 60_000}m`, style: 'info' }]]) : null}
-      <Button hotkey="r" onPress={() => void refreshProgress($, false).catch(() => {})}>
-        refresh
-      </Button>
+      {paint($, e, [[], [{ text: `gathered in ${shown.ms}ms · run /${progressName ?? 'progress'} again to update`, style: 'info' }]])}
     </Box>
   )
 }
@@ -738,7 +730,7 @@ export const register: Register = on => {
     await update($, raisesProse, () => false)
     for (const name of PROGRESS_NAMES) {
       try {
-        await $.command.register({ name, description: "Show this session's progress, and the repo's, in a pane that refreshes itself", immediate: true })
+        await $.command.register({ name, description: 'Where this work stands: what shipped, what is in review and what is still to do', immediate: true })
         progressName = name
         break
       } catch {}
@@ -764,12 +756,7 @@ export const register: Register = on => {
 
   on('command.run', async ($, e, next) => {
     if (!progressName || e.command !== progressName) return next(e)
-    void $.ui.open({ id: PROGRESS_PANE, title: 'Progress' })
-    const out = await refreshProgress($, true)
-    refreshTimer?.cancel?.()
-    refreshTimer = $.clock.every(REFRESH_MS, () => void refreshProgress($, false).catch(() => {}))
-    const banner = out.blocks[0] as { title?: string }
-    return { text: `Progress: ${banner.title ?? out.title}` }
+    return { text: await runProgress($), isTextDisplayOnly: true as const }
   }).catch(($, e, next) => next(e))
 
   // /clear, /resume and /branch go on under another session id with this session's values gone and no
@@ -781,7 +768,11 @@ export const register: Register = on => {
     return result
   }).catch(($, e, next) => next(e))
 
-  on('ui.render', { component: 'Pane', requestId: PROGRESS_PANE }, async ($, e) => drawProgress($, e, await read($, progress), await read($, arc), await $.clock.now()))
+  on('ui.render', { component: 'CommandOutput' }, async ($, e, next) => {
+    if (!progressName || e.props.command !== progressName) return next(e)
+    const shown = (await read($, progress))?.[e.props.text]
+    return shown ? drawProgress($, e, shown) : next(e)
+  })
 
   on('turn.start', async ($, e, next) => {
     const now = await $.clock.now()

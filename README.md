@@ -1,6 +1,6 @@
 # stainedglass
 
-Coloured panes for Claude Code replies, inline panels, and a live progress pane. Right in the terminal.
+Coloured panes for Claude Code replies, inline panels, and an inline progress overview. Right in the terminal.
 
 ![A reply drawn by stainedglass: a blue root-cause box, a purple change box, an orange risk box, a fenced bash block and a magenta decision box](docs/reply.svg)
 
@@ -28,13 +28,13 @@ Inline code is blue, file paths are blue, numbers are pink, and bold lead-ins ar
 
 A gauge with no target is progress: cyan while it fills, green when complete. A gauge with a target is capacity, and turns red at its max.
 
-![The progress pane: session banner, arc strip, a table of turns with their stage and activity, findings, and the agent that ran](docs/progress.svg)
+**`/progress`** draws where the work stands right under the command, in the transcript. No pane opens and no model turn is spent: the plugin reads git, `gh` and the session itself.
+- **Arc:** a strip from what shipped, through what is in review, to what is left, and a gauge of how much has shipped. With `.planning/`, its phases, plans and commit timeline take the strip's place.
+- **Pull requests:** only the ones this session touched, split into *In review* and *Shipped*, each a link.
+- **Still to do:** what is waiting on you, failing tests, open tasks, the last *Still to do* or *Next steps* list in a reply, plan items, and unpushed or uncommitted work.
+- **Investigations** that changed no code also list what they found.
 
-**`/progress`** docks a pane beside the chat that follows the session turn by turn: Asked → Found → Changed → Verified → Waiting on you. The plugin builds it by itself, so no model turn is spent, and it redraws on every tool call.
-- **Investigations** (reads, commands, agents, web) lead with the arc, and show findings, agents and the open question.
-- **Code work** (edits, commits) leads with the repo: `.planning/` phases and plans, branch state, and open PRs as links. The arc follows in compact form.
-
-It refreshes every 5 minutes, and `r` refreshes it now. If you already have a `/progress` of your own, it registers as `/stainedglass-progress`.
+Run it again to update; each earlier run keeps what it showed. If you already have a `/progress` of your own, it registers as `/stainedglass-progress`.
 
 ![An Edit row with green and red diff bands, followed by a boxed reply](docs/edit.svg)
 

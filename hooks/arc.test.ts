@@ -1,6 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { arcBlocks, lead, recordReply, recordTool, sessionRefs, startTurn } from './arc'
-import { block, width } from './draw'
+import { lead, recordReply, recordTool, sessionRefs, startTurn } from './arc'
 import type { Turn } from './arc'
 
 const T0 = Date.parse('2026-12-07T09:00:00Z')
@@ -50,41 +49,9 @@ test('edits or commits make the project lead; reading, running and researching m
   expect(lead(c)).toBe('project')
 })
 
-test('the arc strip marks each stage the session reached and what it is waiting on', () => {
-  const blocks = arcBlocks(investigation(), T0 + 10 * 60_000, 'full') as any[]
-  const strip = blocks.find(b => b.type === 'phases')
-  expect(strip.steps.map((s: any) => [s.name, s.status])).toEqual([
-    ['Asked', 'complete'],
-    ['Found', 'complete'],
-    ['Changed', 'locked'],
-    ['Verified', 'locked'],
-    ['Waiting on you', 'current'],
-  ])
-  const text = JSON.stringify(blocks)
-  expect(text).toContain('{find:●} Root cause')
-  expect(text).toContain('{risk:●} Not verified')
-  const drawn = block(blocks.find(b => b.title === 'Findings'), 80).map(l => l.map(seg => seg.text).join('')).join('\n')
-  expect(drawn).not.toContain('{')
-  expect(text).toContain('Survey proxy logs')
-  expect(text).toContain('Either cause leads to the same next step')
-  expect(blocks[0].title).toMatch(/^Session · 2 turns · 10m$/)
-})
-
-test('the compact arc is a strip and the last turns only', () => {
-  const blocks = arcBlocks(investigation(), T0 + 10 * 60_000, 'compact') as any[]
-  expect(blocks.map(b => b.type)).toEqual(['phases', 'table'])
-})
-
 test('a pasted prompt is recorded by its text, not its paste wrapper', () => {
   const [t] = startTurn([], '<pasted_content id="3994">\nReply with exactly the following markdown\nmore\n</pasted_content>', T0)
   expect(t!.prompt).toBe('Reply with exactly the following markdown')
-})
-
-test('the turn table fits a narrow pane by shortening what was asked', () => {
-  const blocks = arcBlocks(investigation(), T0 + 10 * 60_000, 'compact', 60) as any[]
-  const table = blocks.find(b => b.type === 'table')
-  const lines = block(table, 60)
-  expect(Math.max(...lines.map(width))).toBeLessThanOrEqual(60)
 })
 
 test('a turn started by a background agent or task reporting back is labelled as that, not by its raw tag', () => {
@@ -108,4 +75,16 @@ test('the session refs gather every turn\'s pull requests and branches once', ()
   t = startTurn(t, 'and #317 again, then #318', T0 + 1)
   t = recordTool(t, { tool: 'Bash', input: { command: 'git push origin HEAD:feat-a' } })
   expect(sessionRefs(t)).toEqual({ prs: [317, 318], branches: ['feat-a'] })
+})
+
+test('a reply\'s still-to-do list is recorded as what is left, bullets or numbers, markdown stripped', () => {
+  let t = startTurn([], 'ship it', T0)
+  t = recordReply(t, 'Shipped.\n\n**Still to do:**\n- Regenerate `docs/edit.svg`\n- **Delete** merged branches\n\nAll good otherwise.', T0 + 1000)
+  expect(t[0]!.todos).toEqual(['Regenerate docs/edit.svg', 'Delete merged branches'])
+  t = startTurn(t, 'and?', T0 + 2000)
+  t = recordReply(t, '**Next steps**\n1. Cut 0.14.0\n2. Update README', T0 + 3000)
+  expect(t[1]!.todos).toEqual(['Cut 0.14.0', 'Update README'])
+  t = startTurn(t, 'thanks', T0 + 4000)
+  t = recordReply(t, 'You are welcome.', T0 + 5000)
+  expect(t[2]!.todos).toBeUndefined()
 })
