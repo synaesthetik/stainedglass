@@ -51,16 +51,12 @@ const RECALL_SCHEMA = {
   },
 } as const
 // A record kept under an older shape is dropped and backfilled again under the new one.
-const ANCHOR_SHAPE = 'anchors-4'
-const OLD_SHAPES = ['anchors', 'anchors-2', 'anchors-3']
+const ANCHOR_SHAPE = 'anchors-5'
+const OLD_SHAPES = ['anchors', 'anchors-2', 'anchors-3', 'anchors-4']
 let anchorKey: string | undefined
 
 async function gitOut($: EngineInterface, argv: string[], cwd: string) {
   return (await hostIo($).run(argv, cwd))?.trim() || undefined
-}
-
-async function readAnchors($: EngineInterface): Promise<Anchor[]> {
-  return anchorKey ? (((await $.store.get(anchorKey)) as Anchor[] | undefined) ?? []) : []
 }
 
 // A read's answer is capped at 4 MiB as it crosses into the plugin, escapes included, so a transcript full of
@@ -91,25 +87,55 @@ async function readLines($: EngineInterface, path: string, size: number): Promis
   return parts.join('')
 }
 
-// The first session in a repo reads the record back from the repo's earlier transcripts, so it starts with that work.
-async function backfill($: EngineInterface, own: string): Promise<Anchor[]> {
-  const dir = own.slice(0, own.lastIndexOf('/'))
-  let record: Anchor[] = []
-  const files = (await $.fs.list(dir).catch(() => [])).filter(f => f.kind !== 'dir' && f.name.endsWith('.jsonl') && `${dir}/${f.name}` !== own)
-  const past: { session: string; turns: ReturnType<typeof turnsFromTranscript> }[] = []
+type Kept = { anchors: Anchor[]; seen: Record<string, number> }
+type Candidate = { turn: Turn; answer: string; session: string; branch?: string }
+const START_BUDGET_MS = 2000
+const RECALL_BUDGET_MS = 20_000
+let ownTranscript: string | undefined
+
+const readKept = async ($: EngineInterface): Promise<Kept> => {
+  const kept = anchorKey ? ((await $.store.get(anchorKey)) as Kept | undefined) : undefined
+  return { anchors: kept?.anchors ?? [], seen: kept?.seen ?? {} }
+}
+
+// Adds anchors to the record as it stands now, so two sessions writing at once each keep the other's.
+async function keep($: EngineInterface, found: Candidate[], seen: Record<string, number> = {}): Promise<Anchor[]> {
+  if (!anchorKey) return []
+  const kept = await readKept($)
+  let anchors = kept.anchors
+  const added: Anchor[] = []
+  for (const c of [...found].sort((x, y) => x.turn.at - y.turn.at)) {
+    const a = anchorFrom(c.turn, c.answer, { session: c.session, ...(c.branch ? { branch: c.branch } : {}), n: nextNumber(anchors) })
+    if (!a) continue
+    const next = addAnchor(anchors, a)
+    if (next !== anchors) added.push(a)
+    anchors = next
+  }
+  await $.store.set(anchorKey, { anchors, seen: { ...kept.seen, ...seen } })
+  return added
+}
+
+// Reads the repo's other transcripts into the record, newest first, each once per size it has been seen at, so a
+// session that grew is read again and adds only its new turns. Stops once the budget is spent; the rest waits for
+// the next call.
+async function ingest($: EngineInterface, budgetMs: number) {
+  if (!anchorKey || !ownTranscript) return
+  const dir = ownTranscript.slice(0, ownTranscript.lastIndexOf('/'))
+  const { seen } = await readKept($)
+  const files = (await $.fs.list(dir).catch(() => []))
+    .filter(f => f.kind !== 'dir' && f.name.endsWith('.jsonl') && `${dir}/${f.name}` !== ownTranscript && seen[f.name] !== f.size)
+    .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0))
+  const started = await $.clock.now()
   for (const f of files) {
     const text = await readLines($, `${dir}/${f.name}`, f.size).catch(err => {
       $.ui.log(`anchors: could not read ${f.name}: ${err instanceof Error ? err.message : String(err)}`, { to: 'debug' })
       return null
     })
-    if (text) past.push({ session: f.name.replace(/\.jsonl$/, ''), turns: turnsFromTranscript(text) })
+    if (text === null) continue
+    const session = f.name.replace(/\.jsonl$/, '')
+    await keep($, turnsFromTranscript(text).map(t => ({ turn: t.turn, answer: t.answer, session, ...(t.branch ? { branch: t.branch } : {}) })), { [f.name]: f.size })
+    if ((await $.clock.now()) - started > budgetMs) break
   }
-  const all = past.flatMap(p => p.turns.map(t => ({ ...t, session: p.session }))).sort((a, b) => a.at - b.at)
-  for (const t of all) {
-    const a = anchorFrom(t.turn, t.answer, { session: t.session, ...(t.branch ? { branch: t.branch } : {}), n: nextNumber(record) })
-    if (a) record = addAnchor(record, a)
-  }
-  return record
 }
 
 // The record of each repo's anchors; the index of the latest goes in the recall tool's description at session start.
@@ -117,27 +143,17 @@ async function startAnchors($: EngineInterface, cwd: string): Promise<string> {
   const root = (await gitOut($, ['git', 'rev-parse', '--show-toplevel'], cwd)) ?? cwd
   anchorKey = `${ANCHOR_SHAPE}:${root}`
   for (const old of OLD_SHAPES) await $.store.delete(`${old}:${root}`).catch(() => undefined)
-  let record = (await $.store.get(anchorKey)) as Anchor[] | undefined
-  if (record === undefined) {
-    const { transcriptPath } = await $.session.info()
-    record = await backfill($, transcriptPath)
-    await $.store.set(anchorKey, record)
-  }
-  return anchorIndex(record)
+  ownTranscript = (await $.session.info()).transcriptPath
+  await ingest($, START_BUDGET_MS)
+  return anchorIndex((await readKept($)).anchors)
 }
 
 async function keepAnchor($: EngineInterface, answer: string) {
-  if (!anchorKey) return
   const turn = ((await read($, arc)) ?? []).at(-1)
-  if (!turn) return
-  const record = await readAnchors($)
+  if (!anchorKey || !turn) return
   const branch = await gitOut($, ['git', 'rev-parse', '--abbrev-ref', 'HEAD'], await $.session.cwd())
-  const a = anchorFrom(turn, answer, { session: await $.session.id(), ...(branch ? { branch } : {}), n: nextNumber(record) })
-  if (!a) return
-  const kept = addAnchor(record, a)
-  if (kept === record) return
-  await $.store.set(anchorKey, kept)
-  await update($, anchorOf, map => ({ ...(map ?? {}), [replyKey(answer)]: `${a.id} · ${a.slug}` }))
+  const [a] = await keep($, [{ turn, answer, session: await $.session.id(), ...(branch ? { branch } : {}) }])
+  if (a) await update($, anchorOf, map => ({ ...(map ?? {}), [replyKey(answer)]: `${a.id} · ${a.slug}` }))
 }
 
 const PROGRESS_NAMES = ['progress', 'stainedglass-progress']
@@ -886,7 +902,10 @@ export const register: Register = on => {
     const input = e as any
     const tool = e.tool as string
     if (tool === TOOL) return { result: 'Displayed to the user inline. Do not repeat its contents verbatim.' } as never
-    if (tool === RECALL) return { result: recall(await readAnchors($), { id: input.id, query: input.query }) } as never
+    if (tool === RECALL) {
+      await ingest($, RECALL_BUDGET_MS)
+      return { result: recall((await readKept($)).anchors, { id: input.id, query: input.query }) } as never
+    }
     const ran = (await next(e)) as any
     if (!input.agentId && tool !== TOOL) {
       const tests = tool === 'Bash' ? testCounts(bashText(ran.result) ?? '') : null

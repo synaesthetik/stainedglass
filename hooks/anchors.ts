@@ -92,6 +92,7 @@ export function search(record: Anchor[], query: string, limit = LISTED): Anchor[
     .map(x => x.a)
 }
 
+const byTime = (record: Anchor[]) => [...record].sort((a, b) => a.at - b.at)
 const day = (at: number) => new Date(at).toISOString().slice(0, 10)
 const row = (a: Anchor) => `${a.id} ${day(a.at)} ${a.slug} — ${a.title}${a.gist && a.gist !== a.title ? `: ${a.gist}` : ''}`
 
@@ -110,7 +111,7 @@ export function recall(record: Anchor[], input: RecallInput): string {
       a.text,
     ].join('\n')
   }
-  const hits = input.query?.trim() ? search(record, input.query) : record.slice(-LISTED).reverse()
+  const hits = input.query?.trim() ? search(record, input.query) : byTime(record).slice(-LISTED).reverse()
   if (!hits.length) return `No anchors match "${input.query}". Try fewer or other words, or recall with nothing for the latest.`
   return hits.map(row).join('\n')
 }
@@ -122,7 +123,7 @@ export function anchorIndex(record: Anchor[]): string {
   if (!record.length) return ''
   return [
     'Latest anchors in this repo:',
-    ...record.slice(-INDEXED).reverse().map(a => `${a.id} ${day(a.at)} ${a.slug} — ${about(a)}`),
+    ...byTime(record).slice(-INDEXED).reverse().map(a => `${a.id} ${day(a.at)} ${a.slug} — ${about(a)}`),
   ].join('\n')
 }
 
