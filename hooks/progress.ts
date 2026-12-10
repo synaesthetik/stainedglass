@@ -206,6 +206,7 @@ const json = <T>(raw: string | null, fallback: T): T => {
   }
 }
 
+export type Git = { unpushed: number | null; dirty: number | null; lastCommit: string | null }
 export type Gathered = Plotted & { title: string; branch: string; isRepo: boolean; git: Git; prs: PrLink[]; snap: Snapshot }
 
 export async function gather(root: string, io: Io, now: Date, prev: Snapshot | null, related: Related): Promise<Gathered> {
