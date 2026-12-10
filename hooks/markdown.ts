@@ -2,7 +2,11 @@ import { table, wrap } from './draw'
 import type { Line, Style } from './draw'
 
 const URL = /https?:\/\/[^\s<>()`\]]*[^\s<>()`\].,;:!?'"]/g
-const INLINE = new RegExp(/`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|\[([^\]]+)\]\(([^)\s]+)\)|\*([^*\s](?:[^*]*[^*\s])?)\*/.source + `|(${URL.source})`, 'g')
+const INLINE = new RegExp(/`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|\[([^\]]+)\]\(([^)\s]+)\)|\*([^*\s](?:[^*]*[^*\s])?)\*/.source + `|(${URL.source})` + /|==([^=\n]+?)==/.source, 'g')
+const ASK_VERB = /\b(?:say|reply|type|answer|respond|send)(?:\s+(?:with|back))?\s+/gi
+const APPROVAL = /^(?:go ahead|ship it|go|yes|proceed|approve|continue|lgtm|ok(?:ay)?)\b/i
+const QUOTES: Record<string, string> = { '"': '"', '“': '”', "'": "'" }
+const KEY_MAX = 24
 const PATH = /^(?:~|\.{1,2})?\/?(?:[\w.@-]+\/)+[\w.@-]*(?::\d+)?$|^[\w.-]+\.(?:rb|ts|tsx|js|jsx|json|ya?ml|md|py|go|tf|hcl|sh|toml|lock|css|html|erb|sql)(?::\d+)?$/
 const COUNT = /\b\d+(?:[.,:]\d+)*(?:%|ms|[smhkx]|KB|MB|GB|KiB|MiB|GiB)?\b/g
 const BULLET = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/
@@ -30,11 +34,43 @@ export function inline(text: string, base?: Style, urlBelow = false): Line {
     else if (m[2] !== undefined || m[3] !== undefined) line.push(...inline((m[2] ?? m[3])!, 'strong', urlBelow))
     else if (m[4] !== undefined) line.push({ text: m[4], style: 'link' })
     else if (m[6] !== undefined) line.push(...inline(m[6], 'em', urlBelow))
+    else if (m[8] !== undefined) line.push(...inline(m[8], 'mark', urlBelow))
     else line.push({ text: urlBelow ? '(link below)' : m[7]!, style: 'link' })
     last = m.index! + m[0].length
   }
   plain(text.slice(last))
-  return line
+  return base ? line : replyKeys(line)
+}
+
+export function restyle(line: Line, from: number, to: number, style: Style): Line {
+  let at = 0
+  return line.flatMap(seg => {
+    const start = at
+    at += seg.text.length
+    if (at <= from || start >= to) return [seg]
+    const a = Math.max(from, start) - start
+    const b = Math.min(to, at) - start
+    return [{ ...seg, text: seg.text.slice(0, a) }, { text: seg.text.slice(a, b), style }, { ...seg, text: seg.text.slice(b) }].filter(s => s.text)
+  })
+}
+
+// The word a reader types to approve ("say go", "reply `yes`") is shaded as a key, so the go-ahead is found at a glance.
+function replyKeys(line: Line): Line {
+  const text = line.map(s => s.text).join('')
+  const keys: [number, number][] = []
+  for (const m of text.matchAll(ASK_VERB)) {
+    const p = m.index! + m[0].length
+    let start = 0
+    const seg = line.find(s => (start += s.text.length) > p && start - s.text.length === p)
+    const close = QUOTES[text[p]!] ? text.indexOf(QUOTES[text[p]!]!, p + 1) : -1
+    if (seg && (seg.style === 'code' || seg.style === 'strong') && seg.text.length <= KEY_MAX) keys.push([p, p + seg.text.length])
+    else if (close > p + 1 && close - p <= KEY_MAX) keys.push([p + 1, close])
+    else {
+      const word = text.slice(p).match(APPROVAL)
+      if (word) keys.push([p, p + word[0].length])
+    }
+  }
+  return keys.reduce((l, [from, to]) => restyle(l, from, to, 'reply'), line)
 }
 
 export const urls = (text: string): string[] => [...new Set(text.match(URL) ?? [])]

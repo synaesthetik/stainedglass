@@ -129,3 +129,37 @@ test('a long kv value wraps under its own column, not back under the keys', () =
   expect(lines[1]).toMatch(/^│ #334  blocks plans/)
   expect(lines[2]).toMatch(/^│       \S/)
 })
+
+test('==text== is a highlighter mark: the markers drop and the text takes the mark style', async () => {
+  const line = inline('The fix is ==one line== in `draw.ts`.')
+  expect(line.map(s => s.text).join('')).toBe('The fix is one line in draw.ts.')
+  expect(styleOf([line], 'one line')).toBe('mark')
+  expect(TEXT_PROPS.mark.backgroundColor).toBeTruthy()
+})
+
+test('the word to reply with to approve is shaded as a reply key, quoted, coded, bolded or a known approval word', async () => {
+  expect(styleOf([inline('Say **go** to run all five.')], 'go')).toBe('reply')
+  expect(styleOf([inline('Reply "yes" and I push.')], 'yes')).toBe('reply')
+  expect(styleOf([inline('Type `ship it` when ready.')], 'ship it')).toBe('reply')
+  expect(styleOf([inline('Just say go when you are set.')], 'go')).toBe('reply')
+  expect(inline('I can say more later.').some(s => s.style === 'reply')).toBe(false)
+  expect(TEXT_PROPS.reply.backgroundColor).toBeTruthy()
+})
+
+test('{mark:x} in a show block is a highlighter mark too', async () => {
+  const lines = block({ type: 'text', lines: ['the {mark:slow} one'] }, 40)
+  expect(styleOf(lines, 'slow')).toBe('mark')
+})
+
+test('a heat cell shades its whole cell darker to brighter by its share of max, labelled with its value', async () => {
+  const lines = block({ type: 'table', header: ['SVC', 'P99'], rows: [['a', { heat: 10, max: 100 }], ['b', { heat: 100, max: 100 }], ['c', { heat: 55, max: 100, label: '55ms' }]] } as Block, 60)
+  const cell = (text: RegExp) => lines.flat().find(s => text.test(s.text))!
+  const low = cell(/^ 10 +$/)
+  const high = cell(/^ 100 +$/)
+  expect(low.style).not.toBe(high.style)
+  expect(TEXT_PROPS[low.style!].backgroundColor).toBeTruthy()
+  expect(TEXT_PROPS[high.style!].backgroundColor).toBeTruthy()
+  expect(cell(/^ 55ms +$/).style).toMatch(/^heat/)
+  const row = plainOf(lines).find(l => l.includes('55ms'))!
+  expect(row).toMatch(/│ c +│ 55ms +│/)
+})

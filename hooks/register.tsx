@@ -7,7 +7,7 @@ import type { Block, Line, Seg, StepStatus, Style } from './draw'
 import { splitOptions } from './gates'
 import { changeCounts, counts, diffLines, headLines, langOf, shortPath } from './files'
 import { highlight } from './highlight'
-import { inline, markdownPieces, urls } from './markdown'
+import { inline, markdownPieces, restyle, urls } from './markdown'
 import type { Piece } from './markdown'
 import { splitSections } from './sections'
 import { gather } from './progress'
@@ -224,7 +224,7 @@ const SCHEMA = {
           type: { enum: ['banner', 'box', 'text', 'kv', 'table', 'gauge', 'timeline', 'phases', 'options'] },
           title: { type: 'string' },
           lines: { type: 'array', items: { type: 'string' } },
-          rows: { type: 'array', description: 'kv: [key, value] pairs. table: arrays of cells; a cell is a string, {gauge, max, target?}, or {segments: [{value, kind: ok|active|warn|bad}], max?}.' },
+          rows: { type: 'array', description: 'kv: [key, value] pairs. table: arrays of cells; a cell is a string, {gauge, max, target?}, {segments: [{value, kind: ok|active|warn|bad}], max?}, or {heat, max?, label?}.' },
           footer: { type: 'array', description: 'table: a totals row drawn below a rule, cells as in rows.' },
           header: { type: 'array', items: { type: 'string' } },
           value: { type: 'number' },
@@ -285,14 +285,14 @@ Blocks (each {type, ...}):
 - box {title?, lines}               grey titled frame
 - text {lines}                      unframed lines
 - kv {title?, rows: [[key, value]]} aligned key/value, framed when titled
-- table {title?, header, rows, footer?}  cells are strings, {gauge, max, target?}, or {segments: [{value, kind}], max?}: one bar split ok green, active cyan, warn yellow, bad red, rest dim; footer is a totals row
+- table {title?, header, rows, footer?}  cells are strings, {gauge, max, target?}, {segments: [{value, kind}], max?}: one bar split ok green, active cyan, warn yellow, bad red, rest dim; or {heat, max?, label?}: the cell shaded dark to bright blue by heat/max, so a column reads as a heatmap; footer is a totals row
 - gauge {label?, value, max, target?, caption?}  12-cell bar. No target means progress: cyan while it fills, green when complete. A target means capacity: tick at target, green below, yellow from target, red at max
 - timeline {title?, low, high, lowLabel?, highLabel?, density?, marks?: [{at, kind?, label?}], legend?}  low/high/at take numbers or ISO timestamps; timestamp ends label as HH:MM UTC
     kinds: highlight ★, point ▲, active ●, error ✗, marker ◆, reference ·
 - phases {steps: [{name, status: complete|current|locked}]}  ✓●○ strip
 - options {options: [{key, label, disabled?}]}  [k] label grid; q sorts last; disabled rows dim with reason
 
-Any string may carry inline styles: {id:name} cyan, {range:a..b} bright blue, {measure:42} bold, {heading:x} bold, {ok:x} green, {warn:x} yellow, {bad:x} red, {info:x} dim.`
+Any string may carry inline styles: {id:name} cyan, {range:a..b} bright blue, {measure:42} bold, {heading:x} bold, {ok:x} green, {warn:x} yellow, {bad:x} red, {info:x} dim, {mark:x} a yellow highlighter behind the one thing to notice.`
 
 function merged(line: Line): Seg[] {
   const out: Seg[] = []
@@ -304,7 +304,7 @@ function merged(line: Line): Seg[] {
   return out
 }
 
-function paint($: EngineInterface, e: any, lines: Line[], paddingLeft = 0) {
+function paint($: EngineInterface, e: any, lines: Line[], paddingLeft = 0, plainProps: Record<string, unknown> = {}) {
   const { Box, Text } = $.ui.resolve(e) as any
   return (
     <Box flexDirection="column" paddingLeft={paddingLeft}>
@@ -312,11 +312,11 @@ function paint($: EngineInterface, e: any, lines: Line[], paddingLeft = 0) {
         const segs = merged(line)
         if (segs.length <= 1)
           return (
-            <Text wrap="truncate-end" {...(segs[0]?.style ? TEXT_PROPS[segs[0].style] : {})}>
+            <Text wrap="truncate-end" {...(segs[0]?.style ? TEXT_PROPS[segs[0].style] : plainProps)}>
               {segs[0]?.text || ' '}
             </Text>
           )
-        return <Text wrap="truncate-end">{segs.map(seg => (seg.style ? <Text {...TEXT_PROPS[seg.style]}>{seg.text}</Text> : seg.text))}</Text>
+        return <Text wrap="truncate-end" {...plainProps}>{segs.map(seg => (seg.style ? <Text {...TEXT_PROPS[seg.style]}>{seg.text}</Text> : seg.text))}</Text>
       })}
     </Box>
   )
@@ -450,7 +450,11 @@ const isQuestion = (paragraph: string) => {
   return text.endsWith('?') && !text.includes('\n') && text.length <= 200
 }
 
-type Bordered = { body: Line[]; border: Style; title: Line; pieces?: Piece[]; content?: unknown }
+type Bordered = { body: Line[]; border: Style; title: Line; pieces?: Piece[]; content?: unknown; shade?: string }
+
+// A callout's tint, dark enough that its text is drawn bright on it in a light theme as in a dark one.
+const SHADE: Partial<Record<Style, string>> = { bad: '#3a1f24', risk: '#3a2e1a' }
+const ON_SHADE = { color: 'whiteBright' }
 
 const bordered = (body: Line[], inner: number, border: Style = 'border', title: Line = []): Bordered => ({
   body: body.flatMap(line => wrap(line, inner)),
@@ -463,6 +467,12 @@ const prose = (pieces: Piece[], inner: number, border: Style = 'border', title: 
   ...bordered(pieces.flatMap(p => p.lines), inner, border, title),
   pieces,
 })
+
+// The ask word inside a question, shaded as the reply key: the "Go" of "… Go?".
+function keyed(line: Line, word: string): Line {
+  const at = line.map(s => s.text).join('').lastIndexOf(word)
+  return at < 0 ? line : restyle(line, at, at + word.length, 'reply')
+}
 
 const SPACER: Piece = { source: '', lines: [[]], units: [] }
 
@@ -511,8 +521,8 @@ async function placeProse($: EngineInterface, e: any, blocks: (Bordered | Code)[
 function drawBordered($: EngineInterface, e: any, b: Bordered, outer: number, props: Record<string, unknown> = {}) {
   const { Box } = $.ui.resolve(e) as any
   const box = (boxProps: Record<string, unknown>) => (
-    <Box {...boxProps} borderStyle="single" borderColor={TEXT_PROPS[b.border].color} width={outer} paddingX={1}>
-      {(b.content as never) ?? paint($, e, b.body)}
+    <Box {...boxProps} borderStyle="single" borderColor={TEXT_PROPS[b.border].color} width={outer} paddingX={1} {...(b.shade ? { backgroundColor: b.shade } : {})}>
+      {(b.content as never) ?? paint($, e, b.body, 0, b.shade ? ON_SHADE : {})}
     </Box>
   )
   if (!b.title.length) return box(props)
@@ -553,7 +563,8 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
       let titled = false
       const flushPending = () => {
         if (!pending.length) return
-        blocks.push(prose(pending, inner, tone, titled ? [] : titleLabel(inline(section.title!), titleStyle)))
+        const framed = prose(pending, inner, tone, titled ? [] : titleLabel(inline(section.title!), titleStyle))
+        blocks.push(section.isQuote ? { ...framed, shade: SHADE[tone] } : framed)
         blocks.push(...linkBlocks(pendingText, outer, tone))
         titled = true
         pending = []
@@ -586,7 +597,27 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
     }
   }
   if (closing) blocks.push(prose(markdownPieces(closing.trim(), inner, unitInner), inner, 'decision'), ...linkBlocks(closing, outer, 'decision'))
-  if (found) {
+  if (found?.approve) {
+    const word = found.approve
+    const fits = [...found.question].length <= outer - 6
+    const asked = inline(found.question)
+    const ask = found.question.trim().split(/(?<=[.!?])\s+/).pop()!.replace(/\?$/, '')
+    const title = ask.toLowerCase() === word ? keyed(asked, ask) : asked
+    const hang = (o: { key: string }) => o.key.length + 2
+    const step = (o: (typeof found.options)[number], w: number) =>
+      wrap([{ text: `${o.key}.`, style: 'bullet' as Style }, { text: ' ' }, ...inline(o.detail ? `${o.label} - ${o.detail}` : o.label)], w, hang(o))
+    const said = (o: (typeof found.options)[number]) => `${o.key}. ${o.label}${o.detail ? ` - ${o.detail}` : ''}`
+    const n = found.options.length
+    const footer: Line = [{ text: 'reply ', style: 'info' }, { text: ` ${word} `, style: 'reply' }, { text: ` to run all ${n} step${n === 1 ? '' : 's'} · or say what to change`, style: 'info' }]
+    const pieces: Piece[] = [
+      ...(fits ? [] : [whole(found.question, [title.map(seg => ({ ...seg, style: seg.style ?? ('heading' as Style) }))])]),
+      ...found.options.map(o => ({ source: said(o), lines: step(o, inner), units: wantsUnits ? [{ source: said(o), lines: step(o, inner - UNIT_ROOM) }] : [] })),
+      SPACER,
+      whole(word, [footer]),
+    ]
+    blocks.push(prose(pieces, inner, 'decision', fits ? titleLabel(title) : []))
+    if (found.after.length) blocks.push(prose(found.after.map(line => whole(line, [inline(line)])), inner, 'frame'))
+  } else if (found) {
     const fits = [...found.question].length <= outer - 6
     const heading = fits ? [] : [[{ text: found.question, style: 'heading' as Style }]]
     // Units draw each option on its own line, in the order options() lists them.

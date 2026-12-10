@@ -20,7 +20,20 @@ function isRecommended(raw: string, boldIsSignal: boolean): boolean {
   return (boldIsSignal && /^\*\*/.test(raw.trim())) || RECOMMENDED.test(raw)
 }
 
-export type Split = { before: string; question: string; options: Choice[]; after: string[] }
+const GO_AHEAD: [RegExp, string][] = [
+  [/^(?:go|go ahead|good to go)\?$/i, 'go'],
+  [/^proceed\?$/i, 'proceed'],
+  [/^ship it\?$/i, 'ship it'],
+  [/^(?:sounds? good|ok(?:ay)?|ready|shall i (?:go ahead|proceed)|ok(?:ay)? to (?:run|do|start|go ahead with|proceed with)(?: (?:these|this|them|it|all \w+))?)\?$/i, 'yes'],
+]
+
+// The word a person types to approve a plan put up with a one-line go-ahead ask, or undefined for any other question.
+export function goAhead(question: string): string | undefined {
+  const ask = question.trim().split(/(?<=[.!?])\s+/).pop() ?? ''
+  return GO_AHEAD.find(([re]) => re.test(ask))?.[1]
+}
+
+export type Split = { before: string; question: string; options: Choice[]; after: string[]; approve?: string }
 
 export function splitOptions(answer: string): Split | null {
   const lines = answer.split('\n')
@@ -44,7 +57,7 @@ export function splitOptions(answer: string): Split | null {
   const yesNo = (asked: string) => YES_NO.test(asked) && !/\bor\b|\bwhich\b/i.test(asked)
   const marked = rows.some(raw => RECOMMENDED.test(raw))
   if (question.endsWith('?')) {
-    if (yesNo(question) && !marked) return null
+    if (yesNo(question) && !marked && !goAhead(question)) return null
   } else if (!CHOICE.test(question)) {
     const asked = after.findIndex(l => plain(l).endsWith('?'))
     const usable = asked >= 0 && !yesNo(plain(after[asked]!)) && !(q >= 0 && SECTION_HEAD.test(at(q)))
@@ -63,5 +76,6 @@ export function splitOptions(answer: string): Split | null {
     const detail = rest.join(' — ') || undefined
     return { key, label, detail, recommended: isRecommended(text, bolded === 1) || key === pointedAt || undefined }
   })
-  return { before: lines.slice(0, beforeEnd).join('\n').trimEnd(), question, options, after: trailing.map(plain) }
+  const approve = goAhead(question)
+  return { before: lines.slice(0, beforeEnd).join('\n').trimEnd(), question, options, after: trailing.map(plain), ...(approve ? { approve } : {}) }
 }
