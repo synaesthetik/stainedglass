@@ -33,12 +33,11 @@ const arc = atom({ plugin: 'stainedglass', key: 'arc' } as const, [] as Turn[], 
 // that wraps the units hooks state.set on this key and passes true, which also tells it replies are drawn
 // here. Left false, a reply raises nothing and draws as it always has.
 const raisesProse = atom({ plugin: 'stainedglass', key: 'prose' } as const, false)
-const anchorIdx = atom({ plugin: 'stainedglass', key: 'anchorIndex' } as const, '')
 // Which anchor a reply's text earned, keyed by replyKey, so the reply can show its chip.
 const anchorOf = atom({ plugin: 'stainedglass', key: 'anchorOf' } as const, {} as Record<string, string>)
 const RECALL = 'mcp__stainedglass__recall'
 const replyKey = (text: string) => text.trim().slice(0, 200)
-const RECALL_DESCRIPTION = `Look up an earlier turn of work in this repo, from this session or an earlier one. stainedglass keeps an anchor (a1, a2, …) for each turn that found something, asked for a decision, left work to do or committed; the system prompt lists the latest.
+const RECALL_DESCRIPTION = `Look up an earlier turn of work in this repo, from this session or an earlier one. stainedglass keeps an anchor (a1, a2, …) for each turn that found something, asked for a decision, left work to do or committed; the latest are listed below.
 
 Call it when the user points at earlier work ("what did we decide about the pane", "go back to a12", "why did we change X") or when you need why something was done, before re-reading files or transcripts.
 - {id: "a12"}: that turn's full reply, what was asked, when, the branch, files and PRs
@@ -61,6 +60,32 @@ async function readAnchors($: EngineInterface): Promise<Anchor[]> {
   return anchorKey ? (((await $.store.get(anchorKey)) as Anchor[] | undefined) ?? []) : []
 }
 
+const READ_LIMIT = 4 * 1024 * 1024
+const utf8Length = (t: string) => {
+  let n = 0
+  for (const ch of t) {
+    const c = ch.codePointAt(0)!
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4
+  }
+  return n
+}
+
+// One read is capped at 4 MiB, so a larger file is read in ranges, each cut back to its last whole line, so no
+// character or JSON line is split across two reads.
+async function readLines($: EngineInterface, path: string, size: number): Promise<string> {
+  if (!(size > READ_LIMIT)) return $.fs.read(path)
+  const parts: string[] = []
+  let offset = 0
+  while (offset < size) {
+    const chunk = await $.fs.read(path, { offset, length: Math.min(READ_LIMIT, size - offset) })
+    const whole = offset + READ_LIMIT >= size ? chunk : chunk.slice(0, chunk.lastIndexOf('\n') + 1)
+    if (!whole) break
+    parts.push(whole)
+    offset += utf8Length(whole)
+  }
+  return parts.join('')
+}
+
 // The first session in a repo reads the record back from the repo's earlier transcripts, so it starts with that work.
 async function backfill($: EngineInterface, own: string): Promise<Anchor[]> {
   const dir = own.slice(0, own.lastIndexOf('/'))
@@ -68,7 +93,7 @@ async function backfill($: EngineInterface, own: string): Promise<Anchor[]> {
   const files = (await $.fs.list(dir).catch(() => [])).filter(f => f.kind !== 'dir' && f.name.endsWith('.jsonl') && `${dir}/${f.name}` !== own)
   const past: { session: string; turns: ReturnType<typeof turnsFromTranscript> }[] = []
   for (const f of files) {
-    const text = await $.fs.read(`${dir}/${f.name}`).catch(() => null)
+    const text = await readLines($, `${dir}/${f.name}`, f.size).catch(() => null)
     if (text) past.push({ session: f.name.replace(/\.jsonl$/, ''), turns: turnsFromTranscript(text) })
   }
   const all = past.flatMap(p => p.turns.map(t => ({ ...t, session: p.session }))).sort((a, b) => a.at - b.at)
@@ -79,16 +104,18 @@ async function backfill($: EngineInterface, own: string): Promise<Anchor[]> {
   return record
 }
 
-async function startAnchors($: EngineInterface, cwd: string) {
+// The record of each repo's anchors; the index of the latest goes in the recall tool's description at session start.
+async function startAnchors($: EngineInterface, cwd: string): Promise<string> {
   const root = (await gitOut($, ['git', 'rev-parse', '--show-toplevel'], cwd)) ?? cwd
-  anchorKey = `anchors:${root}`
+  anchorKey = `anchors-2:${root}`
+  await $.store.delete(`anchors:${root}`).catch(() => undefined)
   let record = (await $.store.get(anchorKey)) as Anchor[] | undefined
   if (record === undefined) {
     const { transcriptPath } = await $.session.info()
     record = await backfill($, transcriptPath)
     await $.store.set(anchorKey, record)
   }
-  await update($, anchorIdx, () => anchorIndex(record!))
+  return anchorIndex(record)
 }
 
 async function keepAnchor($: EngineInterface, answer: string) {
@@ -834,8 +861,8 @@ const drawToolResult = async ($: any, e: any, next: any) => {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.tool.register({ name: 'show', description: DESCRIPTION, inputSchema: SCHEMA, isDeferred: false })
-    await $.tool.register({ name: 'recall', description: RECALL_DESCRIPTION, inputSchema: RECALL_SCHEMA, isDeferred: false })
-    await startAnchors($, e.cwd).catch(() => undefined)
+    const index = await startAnchors($, e.cwd).catch(() => '')
+    await $.tool.register({ name: 'recall', description: index ? `${RECALL_DESCRIPTION}\n\n${index}` : RECALL_DESCRIPTION, inputSchema: RECALL_SCHEMA, isDeferred: false })
     await update($, raisesProse, () => false)
     for (const name of PROGRESS_NAMES) {
       try {
@@ -899,20 +926,6 @@ export const register: Register = on => {
       await update($, arc, turns => recordReply(turns ?? [], e.answer, now))
       await keepAnchor($, e.answer).catch(() => undefined)
     }
-    return done
-  }).catch(($, e, next) => next(e))
-
-  // The anchor index is set once a session and again after a compaction, never per turn, so it keeps the prompt cache.
-  on('prompt.compose', async ($, e, next) => {
-    const composed = await next(e)
-    const text = await read($, anchorIdx)
-    return text ? { ...composed, sections: [...composed.sections, { id: 'stainedglass:anchors', text, scope: 'session' as const }] } : composed
-  }).catch(($, e, next) => next(e))
-
-  on('session.compact', async ($, e, next) => {
-    const done = await next(e)
-    const record = await readAnchors($)
-    await update($, anchorIdx, () => anchorIndex(record))
     return done
   }).catch(($, e, next) => next(e))
 

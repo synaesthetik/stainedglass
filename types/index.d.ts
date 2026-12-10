@@ -48,7 +48,6 @@ declare module 'claude-code' {
       progress: Shaped<Record<string, Progress>>
       arc: Shaped<Turn[]>
       prose: boolean
-      anchorIndex: string
       anchorOf: Record<string, string>
     }
   }

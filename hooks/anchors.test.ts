@@ -71,7 +71,6 @@ test('recall by id gives the full reply; by query a short list; with nothing the
 test('the prompt index is short: the latest anchors, one line each, with how to fetch one', () => {
   const r = Array.from({ length: 40 }, (_, i) => ({ ...anchorFrom(turnOf('x', FOUND), FOUND, ctx(i + 1))!, at: T0 + i }))
   const text = anchorIndex(r)
-  expect(text).toContain('recall')
   expect(text).toMatch(/^a40 /m)
   expect(text).not.toMatch(/^a1 /m)
   expect(text.split('\n').length).toBeLessThan(25)
@@ -139,4 +138,10 @@ test('each index line carries a short gist after the title, so the list says wha
   const answer = 'Committed it as 863ca2b. Tests pass.'
   const line = anchorIndex([anchorFrom(recordReply(t, answer, T0 + 1)[0]!, answer, ctx(4))!]).split('\n').at(-1)!
   expect(line).toMatch(/ — Committed it as 863ca2b\. Tests pass\.$/)
+})
+
+test('a search that shares only one word with a longer query finds nothing, rather than an unrelated turn', () => {
+  const r = [anchorFrom(turnOf('x', FOUND), FOUND, ctx(1))!]
+  expect(search(r, 'plain reply frame colour yellow')).toEqual([])
+  expect(search(r, 'renderer')).toHaveLength(1)
 })

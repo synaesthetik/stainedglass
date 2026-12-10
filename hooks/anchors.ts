@@ -85,7 +85,7 @@ export function search(record: Anchor[], query: string, limit = LISTED): Anchor[
       const text = a.text.toLowerCase()
       return { a, i, score: wanted.reduce((n, w) => n + (meta.includes(w) ? 2 : text.includes(w) ? 1 : 0), 0) }
     })
-    .filter(x => x.score > 0)
+    .filter(x => x.score >= Math.min(3, wanted.length + 1))
     .sort((x, y) => y.score - x.score || y.i - x.i)
     .slice(0, limit)
     .map(x => x.a)
@@ -120,8 +120,7 @@ const about = (a: Anchor) => (!a.gist || a.gist.startsWith(a.title.replace(/…$
 export function anchorIndex(record: Anchor[]): string {
   if (!record.length) return ''
   return [
-    '# Anchors',
-    'stainedglass keeps an anchor for each earlier turn in this repo that found something, asked for a decision, left work to do or committed, across sessions. When the user points at earlier work ("what did we decide about…", "go back to a12") or you need why something was done, call the stainedglass recall tool before re-reading files or transcripts: {id} for that turn\'s full reply, {query} to search them all. The latest:',
+    'Latest anchors in this repo:',
     ...record.slice(-INDEXED).reverse().map(a => `${a.id} ${day(a.at)} ${a.slug} — ${about(a)}`),
   ].join('\n')
 }
