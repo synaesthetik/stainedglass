@@ -2,7 +2,7 @@ const plain = (t: string) => t.replace(/[*`]/g, '').trim()
 
 export type Tone = 'border' | 'ok' | 'warn' | 'bad' | 'ask' | 'plan' | 'find' | 'change'
 export type Part = { text: string } | { lang: string; code: string }
-export type Section = { title?: string; tone: Tone; parts: Part[] }
+export type Section = { title?: string; tone: Tone; parts: Part[]; isQuote?: true }
 
 const LABEL = /^\*\*([^*]{1,60}?)[.:]?\*\*[.:]?(?:\s+(.+))?$/
 const RULE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/
@@ -132,7 +132,8 @@ export function splitSections(text: string): Section[] {
     if (QUOTE.test(line)) {
       if (!current().isQuote) {
         flush(current())
-        drafts.push({ title: 'Important', tone: 'bad', parts: [], lines: [], isQuote: true })
+        const tone: Tone = /^\s*>\s*\**(warning|caution|careful|heads.?up)\b/i.test(line) ? 'warn' : 'bad'
+        drafts.push({ title: 'Important', tone, parts: [], lines: [], isQuote: true })
       }
       current().lines.push(line.replace(QUOTE, ''))
       prevBlank = false
@@ -147,5 +148,5 @@ export function splitSections(text: string): Section[] {
   }
   if (code) closeCode()
   flush(current())
-  return drafts.map(d => ({ title: d.title, tone: d.tone, parts: d.parts })).filter(s => s.parts.length || s.title)
+  return drafts.map(d => ({ title: d.title, tone: d.tone, parts: d.parts, ...(d.isQuote ? { isQuote: true as const } : {}) })).filter(s => s.parts.length || s.title)
 }
