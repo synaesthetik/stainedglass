@@ -43,7 +43,7 @@ test('the first session in a repo backfills anchors from its earlier transcripts
   const { store, reads } = host(on, new Map([['anchors:/r', [{ id: 'a1' }]]]), [], {}, tools)
   await start($)
   expect(reads).toEqual(['/t/s-old.jsonl'])
-  expect((store.get('anchors-2:/r') as any[]).map(a => [a.id, a.title, a.session])).toEqual([['a1', 'Root cause', 's-old']])
+  expect((store.get('anchors-3:/r') as any[]).map(a => [a.id, a.title, a.session])).toEqual([['a1', 'Root cause', 's-old']])
   expect(store.has('anchors:/r')).toBe(false)
   expect(tools.recall).toMatch(/^a1 2026-12-09 /m)
   expect(await recall($, { id: 'a1' })).toContain('looked the run up by its exact text')
@@ -51,7 +51,7 @@ test('the first session in a repo backfills anchors from its earlier transcripts
 })
 
 test('a later session reads the kept record and does not re-read transcripts', async ($, on) => {
-  const store = new Map<string, unknown>([['anchors-2:/r', []]])
+  const store = new Map<string, unknown>([['anchors-3:/r', []]])
   const tools: Record<string, string> = {}
   const { reads } = host(on, store, [], {}, tools)
   await start($)
@@ -73,9 +73,9 @@ test('a turn that finds something becomes the next anchor and its reply carries 
   await ui.unmount()
 })
 
-test('a transcript over the 4 MiB read limit is read in line-aligned ranges, so its turns are not lost', async ($, on) => {
+test('a transcript over the 4 MiB read limit, counted with its escapes, is read in line-aligned ranges, so its turns are not lost', async ($, on) => {
   const store = new Map<string, unknown>()
-  const filler = JSON.stringify({ type: 'mode', pad: 'é'.repeat(50) })
+  const filler = JSON.stringify({ type: 'mode', pad: 'é'.repeat(50), quoted: '"x"'.repeat(20) })
   const big = [...Array.from({ length: 30_000 }, () => filler), OLD, ...Array.from({ length: 30_000 }, () => filler)].join('\n')
   const bytes = new TextEncoder().encode(big)
   const LIMIT = 4 * 1024 * 1024
@@ -85,10 +85,12 @@ test('a transcript over the 4 MiB read limit is read in line-aligned ranges, so 
     if (e.path !== '/t/s-big.jsonl') return { deny: 'ENOENT' }
     const offset = e.offset ?? 0
     const length = e.length ?? bytes.length - offset
-    if (length > LIMIT) return { deny: 'over the limit' }
-    return { value: new TextDecoder().decode(bytes.slice(offset, offset + length)) }
+    const text = new TextDecoder().decode(bytes.slice(offset, offset + length))
+    // The cap is on the answer as it crosses into the plugin, escapes and all, not on the file's bytes.
+    if (JSON.stringify(text).length > LIMIT) return { deny: 'over the limit' }
+    return { value: text }
     },
   })
   await start($)
-  expect((store.get('anchors-2:/r') as any[]).map(a => a.title)).toEqual(['Root cause'])
+  expect((store.get('anchors-3:/r') as any[]).map(a => a.title)).toEqual(['Root cause'])
 })
