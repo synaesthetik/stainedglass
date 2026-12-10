@@ -23,7 +23,7 @@ Inline code is blue, file paths are blue, numbers are pink, and bold lead-ins ar
 - step strips
 - key/value boxes
 - option grids
-- tables with gauge cells, segmented bars and a totals row
+- tables with gauge cells, segmented bars, heat cells and a totals row
 - timelines with numbers or ISO timestamps
 
 A gauge with no target is progress: cyan while it fills, green when complete. A gauge with a target is capacity, and turns red at its max.
@@ -36,11 +36,15 @@ A gauge with no target is progress: cyan while it fills, green when complete. A 
 
 Run it again to update; each earlier run keeps what it showed. If you already have a `/progress` of your own, it registers as `/stainedglass-progress`.
 
+**Anchors.** Every turn in a repo that found something, asked for a decision, left work to do or committed becomes an anchor, `a1`, `a2` and so on. They are kept across sessions, and the first session reads them back from the repo's earlier transcripts. A dim `◆ a12 · slug` under a reply names its anchor, so "go back to a12" means the same turn to you and to Claude. Claude reaches them with the `recall` tool, which lists the latest anchors in its description: `{id}` returns that turn's full reply and the message that asked for it, and `{query}` searches them all. The record is read a little at each session start and finished the first time Claude calls `recall`.
+
+In a test on this repo, four fresh sessions answered questions about earlier work with and without `recall`. With it, they answered the two questions whose reasons live only in the conversation, faster. Without it, they guessed or said they couldn't tell.
+
 ![An Edit row with green and red diff bands, followed by a boxed reply](docs/edit.svg)
 
 **Tool rows** collapse to one line. Edits show their hunks on diff bands. Bash commands are highlighted as shell, and a heredoc body is highlighted in the language that reads it. Test runs get a pass/fail verdict bar.
 
-All colours come from your terminal's theme, so it works in light and dark.
+Colours come from your terminal's theme. Shading (highlights, reply chips, heat cells, callouts) sets its own text colour as well, so it reads in light and dark.
 
 ## Install
 

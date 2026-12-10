@@ -43,7 +43,7 @@ test('the first session in a repo backfills anchors from its earlier transcripts
   const { store, reads } = host(on, new Map([['anchors:/r', [{ id: 'a1' }]]]), [], {}, tools)
   await start($)
   expect(reads).toEqual(['/t/s-old.jsonl'])
-  expect((store.get('anchors-6:/r') as any).anchors.map((a: any) => [a.id, a.title, a.session])).toEqual([['a1', 'Root cause', 's-old']])
+  expect((store.get('anchors-7:/r') as any).anchors.map((a: any) => [a.id, a.title, a.session])).toEqual([['a1', 'Root cause', 's-old']])
   expect(store.has('anchors:/r')).toBe(false)
   expect(tools.recall).toMatch(/^a1 2026-12-09 /m)
   expect(await recall($, { id: 'a1' })).toContain('looked the run up by its exact text')
@@ -51,7 +51,7 @@ test('the first session in a repo backfills anchors from its earlier transcripts
 })
 
 test('a later session reads the kept record and does not re-read transcripts', async ($, on) => {
-  const store = new Map<string, unknown>([['anchors-6:/r', { anchors: [], seen: { 's-old.jsonl': 0 } }]])
+  const store = new Map<string, unknown>([['anchors-7:/r', { anchors: [], seen: { 's-old.jsonl': 0 } }]])
   const tools: Record<string, string> = {}
   const { reads } = host(on, store, [], {}, tools)
   await start($)
@@ -92,7 +92,7 @@ test('a transcript over the 4 MiB read limit, counted with its escapes, is read 
     },
   })
   await start($)
-  expect((store.get('anchors-6:/r') as any).anchors.map((a: any) => a.title)).toEqual(['Root cause'])
+  expect((store.get('anchors-7:/r') as any).anchors.map((a: any) => a.title)).toEqual(['Root cause'])
 })
 
 const session = (prompt: string, title: string, at: string) =>
@@ -133,5 +133,5 @@ test('a transcript seen at the same size is not read again; one that grew adds o
   expect(await recall($, { id: 'a1' })).toContain('Found alpha')
   expect(await recall($, { id: 'a2' })).toContain('Found gamma')
   expect(reads).toEqual(['/t/s-a.jsonl', '/t/s-a.jsonl'])
-  expect((store.get('anchors-6:/r') as any).anchors.map((a: any) => a.id)).toEqual(['a1', 'a2'])
+  expect((store.get('anchors-7:/r') as any).anchors.map((a: any) => a.id)).toEqual(['a1', 'a2'])
 })
