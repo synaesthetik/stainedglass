@@ -50,6 +50,9 @@ const RECALL_SCHEMA = {
     query: { type: 'string', description: 'Words to search the anchors for' },
   },
 } as const
+// A record kept under an older shape is dropped and backfilled again under the new one.
+const ANCHOR_SHAPE = 'anchors-4'
+const OLD_SHAPES = ['anchors', 'anchors-2', 'anchors-3']
 let anchorKey: string | undefined
 
 async function gitOut($: EngineInterface, argv: string[], cwd: string) {
@@ -112,8 +115,8 @@ async function backfill($: EngineInterface, own: string): Promise<Anchor[]> {
 // The record of each repo's anchors; the index of the latest goes in the recall tool's description at session start.
 async function startAnchors($: EngineInterface, cwd: string): Promise<string> {
   const root = (await gitOut($, ['git', 'rev-parse', '--show-toplevel'], cwd)) ?? cwd
-  anchorKey = `anchors-3:${root}`
-  for (const old of ['anchors', 'anchors-2']) await $.store.delete(`${old}:${root}`).catch(() => undefined)
+  anchorKey = `${ANCHOR_SHAPE}:${root}`
+  for (const old of OLD_SHAPES) await $.store.delete(`${old}:${root}`).catch(() => undefined)
   let record = (await $.store.get(anchorKey)) as Anchor[] | undefined
   if (record === undefined) {
     const { transcriptPath } = await $.session.info()
