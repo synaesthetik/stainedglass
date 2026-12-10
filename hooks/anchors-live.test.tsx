@@ -20,7 +20,7 @@ const host = (on: any, store = new Map<string, unknown>(), reads: string[] = [],
   on('session.info', () => ({ value: { transcriptPath: '/t/s-now.jsonl' } }))
   on('store.get', (_: any, e: any) => ({ value: store.get(e.key) }))
   on('store.set', (_: any, e: any) => (store.set(e.key, e.value), { value: undefined }))
-  on('fs.list', fs.list ?? ((_: any, e: any) => ({ value: e.path === '/t' ? [{ name: 's-old.jsonl', kind: 'file' }, { name: 's-now.jsonl', kind: 'file' }] : [] })))
+  on('fs.list', fs.list ?? ((_: any, e: any) => ({ value: e.path === '/t' ? [{ name: 's-old.jsonl', kind: 'file', size: 0 }, { name: 's-now.jsonl', kind: 'file', size: 0 }] : [] })))
   on('fs.read', fs.read ?? ((_: any, e: any) => (reads.push(e.path), e.path === '/t/s-old.jsonl' ? { value: OLD } : { deny: 'ENOENT' })))
   on('process.run', (_: any, e: any) => {
     const cmd = e.argv.join(' ')
@@ -43,7 +43,7 @@ test('the first session in a repo backfills anchors from its earlier transcripts
   const { store, reads } = host(on, new Map([['anchors:/r', [{ id: 'a1' }]]]), [], {}, tools)
   await start($)
   expect(reads).toEqual(['/t/s-old.jsonl'])
-  expect((store.get('anchors-4:/r') as any[]).map(a => [a.id, a.title, a.session])).toEqual([['a1', 'Root cause', 's-old']])
+  expect((store.get('anchors-5:/r') as any).anchors.map((a: any) => [a.id, a.title, a.session])).toEqual([['a1', 'Root cause', 's-old']])
   expect(store.has('anchors:/r')).toBe(false)
   expect(tools.recall).toMatch(/^a1 2026-12-09 /m)
   expect(await recall($, { id: 'a1' })).toContain('looked the run up by its exact text')
@@ -51,7 +51,7 @@ test('the first session in a repo backfills anchors from its earlier transcripts
 })
 
 test('a later session reads the kept record and does not re-read transcripts', async ($, on) => {
-  const store = new Map<string, unknown>([['anchors-4:/r', []]])
+  const store = new Map<string, unknown>([['anchors-5:/r', { anchors: [], seen: { 's-old.jsonl': 0 } }]])
   const tools: Record<string, string> = {}
   const { reads } = host(on, store, [], {}, tools)
   await start($)
@@ -92,5 +92,46 @@ test('a transcript over the 4 MiB read limit, counted with its escapes, is read 
     },
   })
   await start($)
-  expect((store.get('anchors-4:/r') as any[]).map(a => a.title)).toEqual(['Root cause'])
+  expect((store.get('anchors-5:/r') as any).anchors.map((a: any) => a.title)).toEqual(['Root cause'])
+})
+
+const session = (prompt: string, title: string, at: string) =>
+  [
+    { type: 'user', timestamp: at, message: { content: prompt } },
+    { type: 'assistant', timestamp: at, message: { content: [{ type: 'text', text: `**${title}**\nBody of ${title}.` }] } },
+  ].map(l => JSON.stringify(l)).join('\n')
+
+test('session start reads the newest transcripts first within its budget, and recall reads the rest before answering', async ($, on) => {
+  const files: Record<string, { text: string; mtimeMs: number }> = {
+    's-a.jsonl': { text: session('first?', 'Found alpha', '2026-12-01T10:00:00Z'), mtimeMs: 1 },
+    's-b.jsonl': { text: session('second?', 'Found beta', '2026-12-02T10:00:00Z'), mtimeMs: 2 },
+  }
+  const store = new Map<string, unknown>()
+  const tools: Record<string, string> = {}
+  host(on, store, [], {
+    list: (_: any, e: any) => ({ value: e.path === '/t' ? Object.entries(files).map(([name, f]) => ({ name, kind: 'file', size: f.text.length, mtimeMs: f.mtimeMs })) : [] }),
+    read: (_: any, e: any) => (files[e.path.slice(3)] ? { value: files[e.path.slice(3)]!.text } : { deny: 'ENOENT' }),
+  }, tools)
+  await start($)
+  expect(tools.recall).toContain('Found beta')
+  expect(tools.recall).not.toContain('Found alpha')
+  expect(await recall($, { query: 'alpha body' })).toContain('Found alpha')
+})
+
+test('a transcript seen at the same size is not read again; one that grew adds only its new turns, and ids hold', async ($, on) => {
+  const files: Record<string, string> = { 's-a.jsonl': session('first?', 'Found alpha', '2026-12-01T10:00:00Z') }
+  const store = new Map<string, unknown>()
+  const reads: string[] = []
+  host(on, store, reads, {
+    list: (_: any, e: any) => ({ value: e.path === '/t' ? Object.entries(files).map(([name, text]) => ({ name, kind: 'file', size: text.length, mtimeMs: 1 })) : [] }),
+    read: (_: any, e: any) => (reads.push(e.path), files[e.path.slice(3)] ? { value: files[e.path.slice(3)] } : { deny: 'ENOENT' }),
+  })
+  await start($)
+  await recall($, {})
+  expect(reads).toEqual(['/t/s-a.jsonl'])
+  files['s-a.jsonl'] += '\n' + session('third?', 'Found gamma', '2026-12-03T10:00:00Z')
+  expect(await recall($, { id: 'a1' })).toContain('Found alpha')
+  expect(await recall($, { id: 'a2' })).toContain('Found gamma')
+  expect(reads).toEqual(['/t/s-a.jsonl', '/t/s-a.jsonl'])
+  expect((store.get('anchors-5:/r') as any).anchors.map((a: any) => a.id)).toEqual(['a1', 'a2'])
 })
