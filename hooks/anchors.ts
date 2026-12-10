@@ -23,13 +23,15 @@ const sentences = (t: string, max: number) => {
   }
   return out.join(' ').slice(0, max)
 }
+const TITLE = 90
+const clip = (t: string, max: number) => (t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t)
 const words = (t: string) => t.toLowerCase().split(/[^\w./-]+/).filter(w => w.length > 2 && !STOP.has(w))
 const slugOf = (t: string) =>
   plain(t)
     .toLowerCase()
-    .replace(/[^\w\s-]/g, ' ')
+    .replace(/[^\w\s]/g, ' ')
     .split(/\s+/)
-    .filter(w => w && !STOP.has(w))
+    .filter(w => w.length > 1 && /[a-z]/.test(w) && !STOP.has(w))
     .slice(0, SLUG_WORDS)
     .join('-')
 
@@ -47,13 +49,13 @@ export function anchorFrom(turn: Turn, answer: string, c: AnchorContext): Anchor
       : turn.todos?.length
         ? ['Still to do', turn.todos.join('; ').slice(0, GIST)]
         : turn.commits
-          ? [turn.prompt, sentences(opening, GIST)]
+          ? [sentences(opening, GIST).split(/(?<=[.!?])\s+/)[0]!, sentences(opening, GIST)]
           : [null, '']
   if (!title) return null
   return {
     id: `a${c.n}`,
     slug: slugOf(gist || title),
-    title: plain(title),
+    title: clip(plain(title), TITLE),
     gist,
     prompt: turn.prompt,
     at: turn.at,
@@ -69,7 +71,7 @@ export function anchorFrom(turn: Turn, answer: string, c: AnchorContext): Anchor
 export const nextNumber = (record: Anchor[]) => record.reduce((n, a) => Math.max(n, Number(a.id.slice(1)) || 0), 0) + 1
 
 export function addAnchor(record: Anchor[], a: Anchor): Anchor[] {
-  if (record.some(r => r.session === a.session && r.at === a.at)) return record
+  if (record.some(r => (r.session === a.session && r.at === a.at) || (r.title === a.title && r.gist === a.gist))) return record
   return [...record, a].slice(-KEPT)
 }
 
@@ -78,7 +80,11 @@ const haystack = (a: Anchor) => [a.id, a.slug, a.title, a.gist, a.prompt, ...a.f
 export function search(record: Anchor[], query: string, limit = LISTED): Anchor[] {
   const wanted = words(query)
   return record
-    .map((a, i) => ({ a, i, score: wanted.filter(w => haystack(a).includes(w)).length }))
+    .map((a, i) => {
+      const meta = haystack(a)
+      const text = a.text.toLowerCase()
+      return { a, i, score: wanted.reduce((n, w) => n + (meta.includes(w) ? 2 : text.includes(w) ? 1 : 0), 0) }
+    })
     .filter(x => x.score > 0)
     .sort((x, y) => y.score - x.score || y.i - x.i)
     .slice(0, limit)
@@ -108,12 +114,15 @@ export function recall(record: Anchor[], input: RecallInput): string {
   return hits.map(row).join('\n')
 }
 
+// A title the gist starts with says nothing the gist does not.
+const about = (a: Anchor) => (!a.gist || a.gist.startsWith(a.title.replace(/…$/, '')) ? clip(a.gist || a.title, TITLE) : `${a.title}: ${clip(a.gist, TITLE)}`)
+
 export function anchorIndex(record: Anchor[]): string {
   if (!record.length) return ''
   return [
     '# Anchors',
     'stainedglass keeps an anchor for each earlier turn in this repo that found something, asked for a decision, left work to do or committed, across sessions. When the user points at earlier work ("what did we decide about…", "go back to a12") or you need why something was done, call the stainedglass recall tool before re-reading files or transcripts: {id} for that turn\'s full reply, {query} to search them all. The latest:',
-    ...record.slice(-INDEXED).reverse().map(a => `${a.id} ${day(a.at)} ${a.slug} — ${a.title}`),
+    ...record.slice(-INDEXED).reverse().map(a => `${a.id} ${day(a.at)} ${a.slug} — ${about(a)}`),
   ].join('\n')
 }
 

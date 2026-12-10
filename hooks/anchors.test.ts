@@ -44,7 +44,7 @@ test('the record keeps one anchor per turn, newest last, capped', () => {
   r = addAnchor(r, a)
   r = addAnchor(r, a)
   expect(r).toHaveLength(1)
-  for (let i = 0; i < 400; i++) r = addAnchor(r, { ...a, id: `a${i + 2}`, at: a.at + i + 1 })
+  for (let i = 0; i < 400; i++) r = addAnchor(r, { ...a, id: `a${i + 2}`, at: a.at + i + 1, gist: `gist ${i}` })
   expect(r.length).toBeLessThanOrEqual(300)
   expect(r.at(-1)!.id).toBe('a401')
 })
@@ -97,4 +97,46 @@ test('a past transcript reads back as its turns: each prompt, its last reply, wh
   expect(turns[0]!.answer).toBe(FOUND)
   expect(turns[0]!.branch).toBe('main')
   expect(turns[0]!.turn.files).toEqual(['/r/a.ts'])
+})
+
+test('a slug never starts with a dash or a bare number, and a long question is cut short as a title', () => {
+  const answer = '- The model reads text tokens, never pixels.\n\nShould I go ahead and push the branch, open the PR, regenerate the README screenshots and bump the version to 0.14.0 for this release?'
+  const a = anchorFrom(turnOf('x', answer), answer, ctx(1))!
+  expect(a.slug).toBe('model-reads-text-tokens')
+  expect(a.title.length).toBeLessThanOrEqual(90)
+  expect(a.title.endsWith('…')).toBe(true)
+})
+
+test('a commit turn is titled by what its reply says, not a one-word prompt', () => {
+  let t = startTurn([], 'Go', T0)
+  t = recordTool(t, { tool: 'Bash', input: { command: 'git commit -qm "x"' } })
+  const answer = 'Committed the shading as 863ca2b on shading; 144 tests pass.\n\nMore.'
+  const a = anchorFrom(recordReply(t, answer, T0 + 1)[0]!, answer, ctx(1))!
+  expect(a.title).toBe('Committed the shading as 863ca2b on shading; 144 tests pass.')
+})
+
+test('the same reply kept twice, as an eval run repeats it, is one anchor', () => {
+  const a = anchorFrom(turnOf('x', FOUND), FOUND, ctx(1))!
+  const r = addAnchor(addAnchor([], a), { ...a, id: 'a2', session: 's2', at: a.at + 5 })
+  expect(r.map(x => x.id)).toEqual(['a1'])
+})
+
+test('search reaches into the whole reply, below what title and gist match', () => {
+  const deep = 'Fixed. Run it again.\n\nThe engine prefixes the stored row with the plugin name, so the exact lookup missed.\n\nWant me to push it?'
+  const r = [
+    anchorFrom(turnOf('x', '**Found**\nA prefix on the gauge label.', true), '**Found**\nA prefix on the gauge label.', ctx(1))!,
+    { ...anchorFrom(turnOf('so no visualizations there?', deep), deep, ctx(2))!, title: 'so no visualizations there?' },
+  ]
+  expect(search(r, 'engine prefixes stored row lookup')[0]!.id).toBe('a2')
+})
+
+test('each index line carries a short gist after the title, so the list says what each turn was about', () => {
+  const text = anchorIndex([anchorFrom(turnOf('x', FOUND), FOUND, ctx(3))!])
+  expect(text).toMatch(/^a3 \S+ \S+ — Root cause: The engine stores the row/m)
+  expect(text.split('\n').at(-1)!.length).toBeLessThanOrEqual(200)
+  let t = startTurn([], 'Go', T0)
+  t = recordTool(t, { tool: 'Bash', input: { command: 'git commit -qm "x"' } })
+  const answer = 'Committed it as 863ca2b. Tests pass.'
+  const line = anchorIndex([anchorFrom(recordReply(t, answer, T0 + 1)[0]!, answer, ctx(4))!]).split('\n').at(-1)!
+  expect(line).toMatch(/ — Committed it as 863ca2b\. Tests pass\.$/)
 })
