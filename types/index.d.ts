@@ -5,6 +5,7 @@ export type Counts = { read: number; cmd: number; edit: number; agent: number; w
 export type Finding = { title: string; tone: 'border' | 'ok' | 'warn' | 'bad' | 'ask' | 'plan' | 'find' | 'change' }
 export type Turn = {
   prompt: string
+  asked?: string
   at: number
   ms?: number
   counts: Counts
@@ -25,6 +26,7 @@ export type Anchor = {
   title: string
   gist: string
   prompt: string
+  asked?: string
   at: number
   session: string
   branch?: string

@@ -58,6 +58,7 @@ export function anchorFrom(turn: Turn, answer: string, c: AnchorContext): Anchor
     title: clip(plain(title), TITLE),
     gist,
     prompt: turn.prompt,
+    ...(turn.asked ? { asked: turn.asked } : {}),
     at: turn.at,
     session: c.session,
     ...(c.branch ? { branch: c.branch } : {}),
@@ -75,7 +76,7 @@ export function addAnchor(record: Anchor[], a: Anchor): Anchor[] {
   return [...record, a].slice(-KEPT)
 }
 
-const haystack = (a: Anchor) => [a.id, a.slug, a.title, a.gist, a.prompt, ...a.files, ...(a.todos ?? []), ...a.prs.map(n => `#${n}`)].join(' ').toLowerCase()
+const haystack = (a: Anchor) => [a.id, a.slug, a.title, a.gist, a.asked ?? a.prompt, ...a.files, ...(a.todos ?? []), ...a.prs.map(n => `#${n}`)].join(' ').toLowerCase()
 
 export function search(record: Anchor[], query: string, limit = LISTED): Anchor[] {
   const wanted = words(query)
@@ -102,7 +103,7 @@ export function recall(record: Anchor[], input: RecallInput): string {
     if (!a) return `No anchor ${input.id}. Call recall with a query to search, or with nothing for the latest.`
     return [
       `${a.id} · ${new Date(a.at).toISOString().slice(0, 16).replace('T', ' ')}Z${a.branch ? ` · ${a.branch}` : ''} · ${a.title}`,
-      `asked: ${a.prompt}`,
+      `asked: ${a.asked ?? a.prompt}`,
       ...(a.files.length ? [`files: ${a.files.join(', ')}`] : []),
       ...(a.prs.length ? [`PRs: ${a.prs.map(n => `#${n}`).join(', ')}`] : []),
       '',
