@@ -12,6 +12,8 @@ import type { Piece } from './markdown'
 import { splitSections } from './sections'
 import { gather } from './progress'
 import { recordReply, recordTool, sessionRefs, startTurn } from './arc'
+import { addAnchor, anchorFrom, anchorIndex, nextNumber, recall, turnsFromTranscript } from './anchors'
+import type { Anchor } from './anchors'
 import type { Turn } from './arc'
 import type { Io, Snapshot } from './progress'
 import { overview } from './overview'
@@ -31,6 +33,78 @@ const arc = atom({ plugin: 'stainedglass', key: 'arc' } as const, [] as Turn[], 
 // that wraps the units hooks state.set on this key and passes true, which also tells it replies are drawn
 // here. Left false, a reply raises nothing and draws as it always has.
 const raisesProse = atom({ plugin: 'stainedglass', key: 'prose' } as const, false)
+const anchorIdx = atom({ plugin: 'stainedglass', key: 'anchorIndex' } as const, '')
+// Which anchor a reply's text earned, keyed by replyKey, so the reply can show its chip.
+const anchorOf = atom({ plugin: 'stainedglass', key: 'anchorOf' } as const, {} as Record<string, string>)
+const RECALL = 'mcp__stainedglass__recall'
+const replyKey = (text: string) => text.trim().slice(0, 200)
+const RECALL_DESCRIPTION = `Look up an earlier turn of work in this repo, from this session or an earlier one. stainedglass keeps an anchor (a1, a2, …) for each turn that found something, asked for a decision, left work to do or committed; the system prompt lists the latest.
+
+Call it when the user points at earlier work ("what did we decide about the pane", "go back to a12", "why did we change X") or when you need why something was done, before re-reading files or transcripts.
+- {id: "a12"}: that turn's full reply, what was asked, when, the branch, files and PRs
+- {query: "progress lookup prefix"}: anchors ranked by the words they share with the query, one line each
+- {}: the latest anchors`
+const RECALL_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: 'An anchor id such as a12' },
+    query: { type: 'string', description: 'Words to search the anchors for' },
+  },
+} as const
+let anchorKey: string | undefined
+
+async function gitOut($: EngineInterface, argv: string[], cwd: string) {
+  return (await hostIo($).run(argv, cwd))?.trim() || undefined
+}
+
+async function readAnchors($: EngineInterface): Promise<Anchor[]> {
+  return anchorKey ? (((await $.store.get(anchorKey)) as Anchor[] | undefined) ?? []) : []
+}
+
+// The first session in a repo reads the record back from the repo's earlier transcripts, so it starts with that work.
+async function backfill($: EngineInterface, own: string): Promise<Anchor[]> {
+  const dir = own.slice(0, own.lastIndexOf('/'))
+  let record: Anchor[] = []
+  const files = (await $.fs.list(dir).catch(() => [])).filter(f => f.kind !== 'dir' && f.name.endsWith('.jsonl') && `${dir}/${f.name}` !== own)
+  const past: { session: string; turns: ReturnType<typeof turnsFromTranscript> }[] = []
+  for (const f of files) {
+    const text = await $.fs.read(`${dir}/${f.name}`).catch(() => null)
+    if (text) past.push({ session: f.name.replace(/\.jsonl$/, ''), turns: turnsFromTranscript(text) })
+  }
+  const all = past.flatMap(p => p.turns.map(t => ({ ...t, session: p.session }))).sort((a, b) => a.at - b.at)
+  for (const t of all) {
+    const a = anchorFrom(t.turn, t.answer, { session: t.session, ...(t.branch ? { branch: t.branch } : {}), n: nextNumber(record) })
+    if (a) record = addAnchor(record, a)
+  }
+  return record
+}
+
+async function startAnchors($: EngineInterface, cwd: string) {
+  const root = (await gitOut($, ['git', 'rev-parse', '--show-toplevel'], cwd)) ?? cwd
+  anchorKey = `anchors:${root}`
+  let record = (await $.store.get(anchorKey)) as Anchor[] | undefined
+  if (record === undefined) {
+    const { transcriptPath } = await $.session.info()
+    record = await backfill($, transcriptPath)
+    await $.store.set(anchorKey, record)
+  }
+  await update($, anchorIdx, () => anchorIndex(record!))
+}
+
+async function keepAnchor($: EngineInterface, answer: string) {
+  if (!anchorKey) return
+  const turn = ((await read($, arc)) ?? []).at(-1)
+  if (!turn) return
+  const record = await readAnchors($)
+  const branch = await gitOut($, ['git', 'rev-parse', '--abbrev-ref', 'HEAD'], await $.session.cwd())
+  const a = anchorFrom(turn, answer, { session: await $.session.id(), ...(branch ? { branch } : {}), n: nextNumber(record) })
+  if (!a) return
+  const kept = addAnchor(record, a)
+  if (kept === record) return
+  await $.store.set(anchorKey, kept)
+  await update($, anchorOf, map => ({ ...(map ?? {}), [replyKey(answer)]: `${a.id} · ${a.slug}` }))
+}
+
 const PROGRESS_NAMES = ['progress', 'stainedglass-progress']
 let progressName: string | undefined
 
@@ -631,6 +705,7 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
     if (found.after.length) blocks.push(prose(found.after.map(line => whole(line, [inline(line)])), inner, 'frame'))
   }
   if (wantsUnits) await placeProse($, e, blocks, inner)
+  const anchored = ((await read($, anchorOf)) ?? {})[replyKey(e.props.text)]
   return (
     <Box key="reply" flexDirection="row">
       <Box width={2} flexShrink={0}>
@@ -646,6 +721,7 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
             drawBordered($, e, b, outer, { key: `block-${i}`, marginTop: i ? 1 : 0 })
           ),
         )}
+        {anchored ? <Text dimColor>{`◆ ${anchored}`}</Text> : null}
       </Box>
     </Box>
   )
@@ -758,6 +834,8 @@ const drawToolResult = async ($: any, e: any, next: any) => {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.tool.register({ name: 'show', description: DESCRIPTION, inputSchema: SCHEMA, isDeferred: false })
+    await $.tool.register({ name: 'recall', description: RECALL_DESCRIPTION, inputSchema: RECALL_SCHEMA, isDeferred: false })
+    await startAnchors($, e.cwd).catch(() => undefined)
     await update($, raisesProse, () => false)
     for (const name of PROGRESS_NAMES) {
       try {
@@ -773,6 +851,7 @@ export const register: Register = on => {
     const input = e as any
     const tool = e.tool as string
     if (tool === TOOL) return { result: 'Displayed to the user inline. Do not repeat its contents verbatim.' } as never
+    if (tool === RECALL) return { result: recall(await readAnchors($), { id: input.id, query: input.query }) } as never
     const ran = (await next(e)) as any
     if (!input.agentId && tool !== TOOL) {
       const tests = tool === 'Bash' ? testCounts(bashText(ran.result) ?? '') : null
@@ -816,7 +895,24 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     const now = await $.clock.now()
-    if (!e.agentId && typeof e.answer === 'string') await update($, arc, turns => recordReply(turns ?? [], e.answer, now))
+    if (!e.agentId && typeof e.answer === 'string') {
+      await update($, arc, turns => recordReply(turns ?? [], e.answer, now))
+      await keepAnchor($, e.answer).catch(() => undefined)
+    }
+    return done
+  }).catch(($, e, next) => next(e))
+
+  // The anchor index is set once a session and again after a compaction, never per turn, so it keeps the prompt cache.
+  on('prompt.compose', async ($, e, next) => {
+    const composed = await next(e)
+    const text = await read($, anchorIdx)
+    return text ? { ...composed, sections: [...composed.sections, { id: 'stainedglass:anchors', text, scope: 'session' as const }] } : composed
+  }).catch(($, e, next) => next(e))
+
+  on('session.compact', async ($, e, next) => {
+    const done = await next(e)
+    const record = await readAnchors($)
+    await update($, anchorIdx, () => anchorIndex(record))
     return done
   }).catch(($, e, next) => next(e))
 
