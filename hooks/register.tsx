@@ -60,7 +60,9 @@ async function readAnchors($: EngineInterface): Promise<Anchor[]> {
   return anchorKey ? (((await $.store.get(anchorKey)) as Anchor[] | undefined) ?? []) : []
 }
 
-const READ_LIMIT = 4 * 1024 * 1024
+// A read's answer is capped at 4 MiB as it crosses into the plugin, escapes included, so a transcript full of
+// quotes is read in ranges well under that.
+const READ_LIMIT = 1024 * 1024
 const utf8Length = (t: string) => {
   let n = 0
   for (const ch of t) {
@@ -70,8 +72,8 @@ const utf8Length = (t: string) => {
   return n
 }
 
-// One read is capped at 4 MiB, so a larger file is read in ranges, each cut back to its last whole line, so no
-// character or JSON line is split across two reads.
+// A larger file is read in ranges, each cut back to its last whole line, so no character or JSON line is split
+// across two reads.
 async function readLines($: EngineInterface, path: string, size: number): Promise<string> {
   if (!(size > READ_LIMIT)) return $.fs.read(path)
   const parts: string[] = []
@@ -93,7 +95,10 @@ async function backfill($: EngineInterface, own: string): Promise<Anchor[]> {
   const files = (await $.fs.list(dir).catch(() => [])).filter(f => f.kind !== 'dir' && f.name.endsWith('.jsonl') && `${dir}/${f.name}` !== own)
   const past: { session: string; turns: ReturnType<typeof turnsFromTranscript> }[] = []
   for (const f of files) {
-    const text = await readLines($, `${dir}/${f.name}`, f.size).catch(() => null)
+    const text = await readLines($, `${dir}/${f.name}`, f.size).catch(err => {
+      $.ui.log(`anchors: could not read ${f.name}: ${err instanceof Error ? err.message : String(err)}`, { to: 'debug' })
+      return null
+    })
     if (text) past.push({ session: f.name.replace(/\.jsonl$/, ''), turns: turnsFromTranscript(text) })
   }
   const all = past.flatMap(p => p.turns.map(t => ({ ...t, session: p.session }))).sort((a, b) => a.at - b.at)
@@ -107,8 +112,8 @@ async function backfill($: EngineInterface, own: string): Promise<Anchor[]> {
 // The record of each repo's anchors; the index of the latest goes in the recall tool's description at session start.
 async function startAnchors($: EngineInterface, cwd: string): Promise<string> {
   const root = (await gitOut($, ['git', 'rev-parse', '--show-toplevel'], cwd)) ?? cwd
-  anchorKey = `anchors-2:${root}`
-  await $.store.delete(`anchors:${root}`).catch(() => undefined)
+  anchorKey = `anchors-3:${root}`
+  for (const old of ['anchors', 'anchors-2']) await $.store.delete(`${old}:${root}`).catch(() => undefined)
   let record = (await $.store.get(anchorKey)) as Anchor[] | undefined
   if (record === undefined) {
     const { transcriptPath } = await $.session.info()
