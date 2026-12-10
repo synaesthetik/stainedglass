@@ -36,6 +36,7 @@ const AGENT = ['Agent', 'Task']
 const WEB = ['WebSearch', 'WebFetch']
 const FINDING_TONES: Tone[] = ['find', 'ok', 'warn', 'bad', 'change']
 const MAX_TURNS = 200
+const ASKED = 1500
 
 const zero = (): Counts => ({ read: 0, cmd: 0, edit: 0, agent: 0, web: 0, failed: 0 })
 const withLast = (turns: Turn[], fn: (t: Turn) => Turn) => (turns.length ? [...turns.slice(0, -1), fn(turns[turns.length - 1]!)] : turns)
@@ -46,7 +47,8 @@ export function startTurn(turns: Turn[], prompt: string, at: number): Turn[] {
     tag && tag !== 'pasted_content'
       ? `↳ ${tag.replace(/[-_]/g, ' ')}`
       : (prompt.replace(/<\/?pasted_content[^>]*>/g, '').split('\n').find(l => l.trim())?.trim() ?? '')
-  return [...turns, { prompt: first, at, counts: zero(), files: [], agents: [], commits: 0, findings: [], prs: tag && tag !== 'pasted_content' ? [] : prsIn(prompt, true), branches: [] }].slice(-MAX_TURNS)
+  const asked = tag && tag !== 'pasted_content' ? undefined : prompt.replace(/<\/?pasted_content[^>]*>/g, '').trim().slice(0, ASKED)
+  return [...turns, { prompt: first, ...(asked && asked !== first ? { asked } : {}), at, counts: zero(), files: [], agents: [], commits: 0, findings: [], prs: tag && tag !== 'pasted_content' ? [] : prsIn(prompt, true), branches: [] }].slice(-MAX_TURNS)
 }
 
 export function recordTool(turns: Turn[], e: ToolEvent): Turn[] {

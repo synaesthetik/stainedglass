@@ -145,3 +145,12 @@ test('a search that shares only one word with a longer query finds nothing, rath
   expect(search(r, 'plain reply frame colour yellow')).toEqual([])
   expect(search(r, 'renderer')).toHaveLength(1)
 })
+
+test('an anchor keeps the whole message that asked for it, since the why is often past its first line', () => {
+  const asked = 'Not sure about the progress pane.\nThe turn by turn piece is not really all that useful.'
+  const a = anchorFrom(startTurn([], asked, T0).length ? recordReply(startTurn([], asked, T0), FOUND, T0 + 1)[0]! : null!, FOUND, ctx(1))!
+  expect(a.prompt).toBe('Not sure about the progress pane.')
+  expect(a.asked).toBe(asked)
+  expect(recall([a], { id: 'a1' })).toContain('The turn by turn piece is not really all that useful.')
+  expect(search([a], 'turn by turn useful').map(x => x.id)).toEqual(['a1'])
+})
