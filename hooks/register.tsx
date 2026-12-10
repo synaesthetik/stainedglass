@@ -51,8 +51,8 @@ const RECALL_SCHEMA = {
   },
 } as const
 // A record kept under an older shape is dropped and backfilled again under the new one.
-const ANCHOR_SHAPE = 'anchors-6'
-const OLD_SHAPES = ['anchors', 'anchors-2', 'anchors-3', 'anchors-4', 'anchors-5']
+const ANCHOR_SHAPE = 'anchors-7'
+const OLD_SHAPES = ['anchors', 'anchors-2', 'anchors-3', 'anchors-4', 'anchors-5', 'anchors-6']
 let anchorKey: string | undefined
 
 async function gitOut($: EngineInterface, argv: string[], cwd: string) {
