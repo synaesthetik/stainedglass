@@ -7,11 +7,10 @@ export type Io = {
 }
 export type Snapshot = { at: string; done: string[]; open: number[]; merged: number[] }
 export type Pr = { number: number; title: string; url?: string; state: string; mergedAt?: string | null; isDraft?: boolean; reviewDecision?: string | null }
-export type PrLink = { number: number; title: string; url: string; status: string }
-type Plan = { id: string; desc: string; done: boolean; wave: number; needsYou: boolean }
+export type PrLink = { number: number; title: string; url: string; state: string; status: string }
+export type Plan = { id: string; desc: string; done: boolean; wave: number; needsYou: boolean }
 type Phase = { number: string; name: string; plans: Plan[] }
 type Project = { title: string; phases: Phase[]; blockers: string[]; todos: string[] }
-type Git = { unpushed: number | null; dirty: number | null; lastCommit: string | null }
 
 const TITLE = /^#\s+(?:Roadmap:\s*)?(.+?)\s*$/m
 const PHASE = /^- \[[ x]\] \*\*Phase ([\d.]+):\s*(.+?)\*\*/gm
@@ -110,12 +109,6 @@ export function delta(prev: Snapshot, cur: Snapshot): string[] {
   ]
 }
 
-const ago = (then: string, now: Date) => {
-  const mins = (now.getTime() - Date.parse(then)) / 60_000
-  if (mins < 90) return `${Math.round(mins)}m ago`
-  if (mins < 60 * 36) return `${Math.round(mins / 60)}h ago`
-  return `${Math.round(mins / 1440)}d ago`
-}
 const hhmm = (d: Date) => d.toISOString().slice(11, 16) + 'Z'
 
 function prStatus(pr: Pr): string {
@@ -129,40 +122,19 @@ function prStatus(pr: Pr): string {
 
 const PHASE_STATUS: Record<string, string> = { complete: '{ok:complete}', current: '{warn:in progress}', locked: '{info:not started}' }
 
-function prBlock(prs: Pr[]): Block | null {
-  const open = prs.filter(p => p.state === 'OPEN')
-  if (!open.length) return null
-  return { type: 'kv', title: 'Open pull requests', rows: open.map(p => [`{id:#${p.number}}`, `${prStatus(p)} · ${short(p.title, 60)}`]) }
-}
+type Plotted = { headline: string | null; change: string | null; plan: Block[]; todo: string[] }
 
-function render(project: Project | null, o: { prs: Pr[]; commits: string[]; start: string | null; branch: string; now: Date; name: string; git: Git; prev: Snapshot | null }): Block[] {
-  const { prs, commits, start, branch, now, git, prev } = o
-  const stamp = `{info:branch ${branch} · as of ${hhmm(now)}}`
-  if (!project) {
-    const pr = prBlock(prs)
-    const open = prs.filter(p => p.state === 'OPEN').length
-    const lead = `PRs open {measure:${open}}` + (git.unpushed ? ` · {warn:${git.unpushed}} unpushed` : '') + (git.dirty ? ` · {warn:${git.dirty}} uncommitted` : '')
-    return [{ type: 'banner', title: o.name, lines: [lead, stamp] }, ...(pr ? [pr] : [])]
-  }
+function plot(project: Project | null, o: { prs: Pr[]; commits: string[]; start: string | null; now: Date; prev: Snapshot | null }): Plotted {
+  if (!project) return { headline: null, change: null, plan: [], todo: [] }
+  const { prs, commits, start, now, prev } = o
   const doneN = project.phases.reduce((n, ph) => n + done(ph), 0)
   const total = project.phases.reduce((n, ph) => n + ph.plans.length, 0)
   const pct = total ? Math.round((100 * doneN) / total) : 0
-  const complete = project.phases.filter(ph => status(ph) === 'complete').length
   const active = project.phases.filter(ph => status(ph) === 'current')
-  const open = prs.filter(p => p.state === 'OPEN')
   const change = !prev
     ? '{info:first run · nothing to compare yet}'
-    : (d => `Δ since last run (${hhmm(new Date(prev.at))}): ` + (d.length ? d.join(' · ') : '{info:no changes}'))(delta(prev, snapshot(project, prs, now.toISOString())))
-  const blocks: Block[] = [
-    {
-      type: 'banner',
-      title: `${project.title} · ${doneN} / ${total} plans`,
-      lines: [
-        `{measure:${pct}%} of written plans done · phases {ok:${complete}} complete · {warn:${active.length}} in progress · ${project.phases.length - complete - active.length} not started · PRs open {measure:${open.length}}`,
-        change,
-        stamp,
-      ],
-    },
+    : (d => `{info:since ${hhmm(new Date(prev.at))}:} ` + (d.length ? d.join(' · ') : '{info:no changes}'))(delta(prev, snapshot(project, prs, now.toISOString())))
+  const plan: Block[] = [
     { type: 'phases', steps: project.phases.map(ph => ({ name: `${ph.number} ${ph.name}`, status: status(ph) as any })) },
     { type: 'gauge', label: 'Plans', value: doneN, max: Math.max(total, 1), caption: `${pct}% · ${total - doneN} to go` },
     {
@@ -181,34 +153,19 @@ function render(project: Project | null, o: { prs: Pr[]; commits: string[]; star
       }),
     },
   ]
-  const watch: string[] = []
+  const todo: string[] = []
   for (const ph of active) {
     const nxt = nextPlans(ph)
-    blocks.push({
+    plan.push({
       type: 'table',
       title: `Phase ${ph.number} · ${ph.name} · ${done(ph)}/${ph.plans.length}`,
       header: ['plan', 'wave', 'status', 'what'],
       rows: ph.plans.map(p => [`{id:${p.id}}`, String(p.wave), p.done ? '{ok:done}' : nxt.includes(p) ? (p.needsYou ? '{warn:needs you}' : '{warn:ready}') : '{info:waiting}', short(p.desc)]),
     })
-    watch.push(...nxt.map(p => `▶ {id:${p.id}} ${short(p.desc, 70)} · ` + (p.needsYou ? '{warn:needs you}' : '{ok:ready}')))
+    todo.push(...nxt.map(p => `{id:${p.id}} ${short(p.desc, 70)} · ` + (p.needsYou ? '{warn:needs you}' : '{ok:ready}')))
   }
-  blocks.push({
-    type: 'kv',
-    title: 'Where things stand',
-    rows: [
-      ['branch', `{id:${branch}}`],
-      ['unpushed', git.unpushed === null ? '{info:no upstream}' : git.unpushed ? `{warn:${git.unpushed}} commits` : '{ok:0}'],
-      ['uncommitted', git.dirty === null ? '{info:?}' : git.dirty ? `{warn:${git.dirty}} files` : '{ok:clean}'],
-      ['last commit', git.lastCommit ? ago(git.lastCommit, now) : '{info:?}'],
-      ['open PRs', open.map(p => `${prStatus(p)} #${p.number}`).join(', ') || '{ok:none}'],
-      ['next up', active.flatMap(ph => nextPlans(ph).map(p => `{id:${p.id}}`)).join(', ') || '—'],
-    ],
-  })
-  watch.push(...project.todos.map(x => `▲ {warn:todo} ${short(x, 90)}`))
-  watch.push(...project.blockers.map(x => `▲ {bad:blocker} ${short(x, 90)}`))
-  if (git.unpushed) watch.push(`▲ {warn:${git.unpushed} unpushed} commits on {id:${branch}}`)
-  watch.push(...open.filter(p => p.reviewDecision === 'APPROVED').map(p => `▲ {ok:#${p.number} approved}, waiting to merge`))
-  if (watch.length) blocks.push({ type: 'box', title: 'Watch list', lines: watch })
+  todo.push(...project.todos.map(x => `${short(x, 90)} {info:· todo}`))
+  todo.push(...project.blockers.map(x => `${short(x, 90)} {bad:· blocker}`))
   if (start) {
     const s = Date.parse(start)
     const span = (now.getTime() - s) / DAY
@@ -221,7 +178,7 @@ function render(project: Project | null, o: { prs: Pr[]; commits: string[]; star
       .filter(p => p.mergedAt && Date.parse(p.mergedAt) >= s)
       .sort((a, b) => Date.parse(a.mergedAt!) - Date.parse(b.mergedAt!))
       .map(p => ({ at: Math.round(((Date.parse(p.mergedAt!) - s) / DAY) * 100) / 100, kind: 'highlight' as const, label: `#${p.number} ${short(p.title, 28)}` }))
-    blocks.push({
+    plan.push({
       type: 'timeline',
       title: `Commits per day (${bins.reduce((a, b) => a + b, 0)}) and merged PRs (${marks.length})`,
       low: 0,
@@ -233,9 +190,7 @@ function render(project: Project | null, o: { prs: Pr[]; commits: string[]; star
       legend: true,
     })
   }
-  const pr = prBlock(prs)
-  if (pr) blocks.push(pr)
-  return blocks
+  return { headline: `{measure:${doneN} / ${total}} plans · {measure:${pct}%}`, change, plan, todo }
 }
 
 const lines = (out: string | null) => (out === null ? null : out.split('\n').filter(l => l.trim()).length)
@@ -251,7 +206,9 @@ const json = <T>(raw: string | null, fallback: T): T => {
   }
 }
 
-export async function gather(root: string, io: Io, now: Date, prev: Snapshot | null, related: Related): Promise<{ title: string; blocks: Block[]; snap: Snapshot; repo: string; isRepo: boolean; prs: PrLink[] }> {
+export type Gathered = Plotted & { title: string; branch: string; isRepo: boolean; git: Git; prs: PrLink[]; snap: Snapshot }
+
+export async function gather(root: string, io: Io, now: Date, prev: Snapshot | null, related: Related): Promise<Gathered> {
   const planning = await findPlanning(io, root)
   const repo = planning ? parent(planning) : root
   const [branch, first, ahead, dirty, last, project] = await Promise.all([
@@ -272,8 +229,14 @@ export async function gather(root: string, io: Io, now: Date, prev: Snapshot | n
   ])
   const prs = [...new Map(found.flat().map(p => [p.number, p])).values()]
   const git: Git = { unpushed: ahead && /^\d+$/.test(ahead.trim()) ? parseInt(ahead, 10) : null, dirty: lines(dirty), lastCommit: last?.trim() || null }
-  const name = base(root)
-  const blocks = render(project, { prs, commits, start, branch: branch?.trim() || '?', now, name, git, prev })
-  const links = prs.filter(p => p.state === 'OPEN' && p.url).map(p => ({ number: p.number, title: short(p.title, 60), url: p.url!, status: prStatus(p) }))
-  return { title: project?.title ?? name, blocks, snap: snapshot(project, prs, now.toISOString()), repo, isRepo: branch !== null, prs: links }
+  const links = prs.filter(p => p.url).map(p => ({ number: p.number, title: short(p.title, 60), url: p.url!, state: p.state, status: prStatus(p) }))
+  return {
+    ...plot(project, { prs, commits, start, now, prev }),
+    title: project?.title ?? base(root),
+    branch: current || '?',
+    isRepo: branch !== null,
+    git,
+    prs: links,
+    snap: snapshot(project, prs, now.toISOString()),
+  }
 }
