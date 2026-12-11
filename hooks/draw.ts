@@ -1,13 +1,15 @@
 export type Style = 'id' | 'range' | 'measure' | 'heading' | 'ok' | 'warn' | 'bad' | 'info' | 'border' | 'banner' | 'key' | 'exit' | 'added' | 'removed'
   | 'code' | 'path' | 'strong' | 'em' | 'link' | 'header' | 'bullet'
   | 'keyword' | 'string' | 'number' | 'constant' | 'comment' | 'command' | 'flag' | 'variable' | 'operator' | 'field' | 'literal' | 'hunk' | 'count' | 'lead' | 'decision' | 'plan' | 'find' | 'change' | 'frame' | 'risk' | 'fence'
+  | 'mark' | 'reply' | 'heat0' | 'heat1' | 'heat2' | 'heat3' | 'heat4'
 export type Seg = { text: string; style?: Style }
 export type Line = Seg[]
 
 export type Gauge = { gauge: number; max: number; target?: number; tone?: Style }
 export type SegmentKind = 'ok' | 'active' | 'warn' | 'bad'
 export type Segmented = { segments: { value: number; kind?: SegmentKind }[]; max?: number }
-export type Cell = string | Gauge | Segmented
+export type Heat = { heat: number; max?: number; label?: string }
+export type Cell = string | Gauge | Segmented | Heat
 export type MarkKind = 'highlight' | 'point' | 'active' | 'error' | 'marker' | 'reference'
 export type Instant = number | string
 export type Mark = { at: Instant; kind?: MarkKind; label?: string }
@@ -81,9 +83,19 @@ export const TEXT_PROPS: Record<Style, { color?: string; backgroundColor?: strin
   frame: { color: '#b8a557' },
   risk: { color: '#e5a04b' },
   fence: { color: '#3d7a3d' },
+  mark: { color: '#1c1c1c', backgroundColor: '#e5c07b' },
+  reply: { color: '#1c1c1c', backgroundColor: '#56b6c2', bold: true },
+  heat0: { color: 'whiteBright', backgroundColor: '#22344a' },
+  heat1: { color: 'whiteBright', backgroundColor: '#264d6e' },
+  heat2: { color: 'whiteBright', backgroundColor: '#2b6a94' },
+  heat3: { color: 'whiteBright', backgroundColor: '#3d8fc0' },
+  heat4: { color: '#1c1c1c', backgroundColor: '#7cc4ea' },
 }
 
-const MARKUP = /\{(id|range|measure|heading|ok|warn|bad|info|find|risk|change):([^{}]*)\}/g
+const HEAT: Style[] = ['heat0', 'heat1', 'heat2', 'heat3', 'heat4']
+const isHeat = (line: Line) => line.length === 1 && HEAT.includes(line[0]!.style!)
+
+const MARKUP = /\{(id|range|measure|heading|ok|warn|bad|info|find|risk|change|mark):([^{}]*)\}/g
 const GAUGE_CELLS = 12
 const DENSITY = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
 export const MARK_GLYPHS: Record<MarkKind, [string, Style | undefined]> = {
@@ -216,6 +228,10 @@ export function segmentedLine(cell: Segmented): Line {
 }
 
 function cellLine(cell: Cell): Line {
+  if (typeof cell === 'object' && cell !== null && 'heat' in cell) {
+    const share = Math.min(1, Math.max(0, cell.heat / (cell.max || 1)))
+    return [{ text: cell.label ?? String(cell.heat), style: HEAT[Math.min(HEAT.length - 1, Math.floor(share * HEAT.length))] }]
+  }
   if (typeof cell === 'object' && cell !== null) return 'segments' in cell ? segmentedLine(cell) : gaugeLine(cell.gauge, cell.max, cell.target, cell.tone)
   return parse(String(cell ?? ''))
 }
@@ -230,7 +246,10 @@ export function table(header: string[], rows: Cell[][], footer?: Cell[]): Line[]
   ]
   const row = (cells: Line[]): Line => [
     { text: '│', style: 'border' },
-    ...cells.flatMap((c, i): Line => [{ text: ' ' }, ...pad(c, widths[i] ?? 0), { text: ' ' }, { text: '│', style: 'border' }]),
+    ...cells.flatMap((c, i): Line => [
+      ...(isHeat(c) ? [{ text: ` ${c[0]!.text.padEnd(widths[i] ?? 0)} `, style: c[0]!.style }] : [{ text: ' ' }, ...pad(c, widths[i] ?? 0), { text: ' ' }]),
+      { text: '│', style: 'border' },
+    ]),
   ]
   const totals = foot ? [rule('├', '┼', '┤'), row(foot)] : []
   return [rule('┌', '┬', '┐'), row(head), rule('├', '┼', '┤'), ...body.map(row), ...totals, rule('└', '┴', '┘')]

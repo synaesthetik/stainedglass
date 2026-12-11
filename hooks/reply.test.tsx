@@ -609,3 +609,27 @@ test('a press on an element another mod draws around a unit reaches that mod', a
   expect(pressed).toEqual(['Two here.'])
   await ui.unmount()
 })
+
+const PROPOSAL = `The cache is now out of scope too. That leaves the importer and the export job. Go?
+
+1. Rebuild the index and wait for it to finish.
+2. Deploy the importer, then poll until it is healthy.
+3. Restart the worker and the app.`
+
+test('a plan put up for a go-ahead draws its steps numbered, not as keyed choices, with the reply word shaded', async ($, on) => {
+  const ui = await mount($, on, PROPOSAL)
+  const drawn = await texts(ui)
+  expect(drawn).not.toContain('[1]')
+  expect(drawn).toMatch(/^1\. Rebuild the index/m)
+  const chips = await seg(ui, /^ ?go ?$/i)
+  expect(chips.some((p: any) => p.backgroundColor)).toBe(true)
+  expect(drawn).toMatch(/run all 3 steps/)
+  await ui.unmount()
+})
+
+test('a quote callout is shaded, not only framed', async ($, on) => {
+  const ui = await mount($, on, 'Done.\n\n> Running it twice duplicates the records.')
+  const shaded = (await ui.findAll({ type: 'Box' })).filter((b: any) => b.props.borderStyle && b.props.backgroundColor)
+  expect(shaded.length).toBe(1)
+  await ui.unmount()
+})

@@ -7,11 +7,13 @@ import type { Block, Line, Seg, StepStatus, Style } from './draw'
 import { splitOptions } from './gates'
 import { changeCounts, counts, diffLines, headLines, langOf, shortPath } from './files'
 import { highlight } from './highlight'
-import { inline, markdownPieces, urls } from './markdown'
+import { inline, markdownPieces, restyle, urls } from './markdown'
 import type { Piece } from './markdown'
 import { splitSections } from './sections'
 import { gather } from './progress'
 import { recordReply, recordTool, sessionRefs, startTurn } from './arc'
+import { addAnchor, anchorFrom, anchorIndex, nextNumber, recall, turnsFromTranscript } from './anchors'
+import type { Anchor } from './anchors'
 import type { Turn } from './arc'
 import type { Io, Snapshot } from './progress'
 import { overview } from './overview'
@@ -31,6 +33,129 @@ const arc = atom({ plugin: 'stainedglass', key: 'arc' } as const, [] as Turn[], 
 // that wraps the units hooks state.set on this key and passes true, which also tells it replies are drawn
 // here. Left false, a reply raises nothing and draws as it always has.
 const raisesProse = atom({ plugin: 'stainedglass', key: 'prose' } as const, false)
+// Which anchor a reply's text earned, keyed by replyKey, so the reply can show its chip.
+const anchorOf = atom({ plugin: 'stainedglass', key: 'anchorOf' } as const, {} as Record<string, string>)
+const RECALL = 'mcp__stainedglass__recall'
+const replyKey = (text: string) => text.trim().slice(0, 200)
+const RECALL_DESCRIPTION = `Look up an earlier turn of work in this repo, from this session or an earlier one. stainedglass keeps an anchor (a1, a2, …) for each turn that found something, asked for a decision, left work to do or committed; the latest are listed below.
+
+Call it when the user points at earlier work ("what did we decide about the pane", "go back to a12", "why did we change X") or when you need why something was done, before re-reading files or transcripts.
+- {id: "a12"}: that turn's full reply, what was asked, when, the branch, files and PRs
+- {query: "progress lookup prefix"}: anchors ranked by the words they share with the query, one line each
+- {}: the latest anchors`
+const RECALL_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', description: 'An anchor id such as a12' },
+    query: { type: 'string', description: 'Words to search the anchors for' },
+  },
+} as const
+// A record kept under an older shape is dropped and backfilled again under the new one.
+const ANCHOR_SHAPE = 'anchors-7'
+const OLD_SHAPES = ['anchors', 'anchors-2', 'anchors-3', 'anchors-4', 'anchors-5', 'anchors-6']
+let anchorKey: string | undefined
+
+async function gitOut($: EngineInterface, argv: string[], cwd: string) {
+  return (await hostIo($).run(argv, cwd))?.trim() || undefined
+}
+
+// A read's answer is capped at 4 MiB as it crosses into the plugin, escapes included, so a transcript full of
+// quotes is read in ranges well under that.
+const READ_LIMIT = 1024 * 1024
+const utf8Length = (t: string) => {
+  let n = 0
+  for (const ch of t) {
+    const c = ch.codePointAt(0)!
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4
+  }
+  return n
+}
+
+// A larger file is read in ranges, each cut back to its last whole line, so no character or JSON line is split
+// across two reads.
+async function readLines($: EngineInterface, path: string, size: number): Promise<string> {
+  if (!(size > READ_LIMIT)) return $.fs.read(path)
+  const parts: string[] = []
+  let offset = 0
+  while (offset < size) {
+    const chunk = await $.fs.read(path, { offset, length: Math.min(READ_LIMIT, size - offset) })
+    const whole = offset + READ_LIMIT >= size ? chunk : chunk.slice(0, chunk.lastIndexOf('\n') + 1)
+    if (!whole) break
+    parts.push(whole)
+    offset += utf8Length(whole)
+  }
+  return parts.join('')
+}
+
+type Kept = { anchors: Anchor[]; seen: Record<string, number> }
+type Candidate = { turn: Turn; answer: string; session: string; branch?: string }
+const START_BUDGET_MS = 2000
+const RECALL_BUDGET_MS = 20_000
+let ownTranscript: string | undefined
+
+const readKept = async ($: EngineInterface): Promise<Kept> => {
+  const kept = anchorKey ? ((await $.store.get(anchorKey)) as Kept | undefined) : undefined
+  return { anchors: kept?.anchors ?? [], seen: kept?.seen ?? {} }
+}
+
+// Adds anchors to the record as it stands now, so two sessions writing at once each keep the other's.
+async function keep($: EngineInterface, found: Candidate[], seen: Record<string, number> = {}): Promise<Anchor[]> {
+  if (!anchorKey) return []
+  const kept = await readKept($)
+  let anchors = kept.anchors
+  const added: Anchor[] = []
+  for (const c of [...found].sort((x, y) => x.turn.at - y.turn.at)) {
+    const a = anchorFrom(c.turn, c.answer, { session: c.session, ...(c.branch ? { branch: c.branch } : {}), n: nextNumber(anchors) })
+    if (!a) continue
+    const next = addAnchor(anchors, a)
+    if (next !== anchors) added.push(a)
+    anchors = next
+  }
+  await $.store.set(anchorKey, { anchors, seen: { ...kept.seen, ...seen } })
+  return added
+}
+
+// Reads the repo's other transcripts into the record, newest first, each once per size it has been seen at, so a
+// session that grew is read again and adds only its new turns. Stops once the budget is spent; the rest waits for
+// the next call.
+async function ingest($: EngineInterface, budgetMs: number) {
+  if (!anchorKey || !ownTranscript) return
+  const dir = ownTranscript.slice(0, ownTranscript.lastIndexOf('/'))
+  const { seen } = await readKept($)
+  const files = (await $.fs.list(dir).catch(() => []))
+    .filter(f => f.kind !== 'dir' && f.name.endsWith('.jsonl') && `${dir}/${f.name}` !== ownTranscript && seen[f.name] !== f.size)
+    .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0))
+  const started = await $.clock.now()
+  for (const f of files) {
+    const text = await readLines($, `${dir}/${f.name}`, f.size).catch(err => {
+      $.ui.log(`anchors: could not read ${f.name}: ${err instanceof Error ? err.message : String(err)}`, { to: 'debug' })
+      return null
+    })
+    if (text === null) continue
+    const session = f.name.replace(/\.jsonl$/, '')
+    await keep($, turnsFromTranscript(text).map(t => ({ turn: t.turn, answer: t.answer, session, ...(t.branch ? { branch: t.branch } : {}) })), { [f.name]: f.size })
+    if ((await $.clock.now()) - started > budgetMs) break
+  }
+}
+
+// The record of each repo's anchors; the index of the latest goes in the recall tool's description at session start.
+async function startAnchors($: EngineInterface, cwd: string): Promise<string> {
+  const root = (await gitOut($, ['git', 'rev-parse', '--show-toplevel'], cwd)) ?? cwd
+  anchorKey = `${ANCHOR_SHAPE}:${root}`
+  for (const old of OLD_SHAPES) await $.store.delete(`${old}:${root}`).catch(() => undefined)
+  ownTranscript = (await $.session.info()).transcriptPath
+  await ingest($, START_BUDGET_MS)
+  return anchorIndex((await readKept($)).anchors)
+}
+
+async function keepAnchor($: EngineInterface, answer: string) {
+  const turn = ((await read($, arc)) ?? []).at(-1)
+  if (!anchorKey || !turn) return
+  const branch = await gitOut($, ['git', 'rev-parse', '--abbrev-ref', 'HEAD'], await $.session.cwd())
+  const [a] = await keep($, [{ turn, answer, session: await $.session.id(), ...(branch ? { branch } : {}) }])
+  if (a) await update($, anchorOf, map => ({ ...(map ?? {}), [replyKey(answer)]: `${a.id} · ${a.slug}` }))
+}
+
 const PROGRESS_NAMES = ['progress', 'stainedglass-progress']
 let progressName: string | undefined
 
@@ -224,7 +349,7 @@ const SCHEMA = {
           type: { enum: ['banner', 'box', 'text', 'kv', 'table', 'gauge', 'timeline', 'phases', 'options'] },
           title: { type: 'string' },
           lines: { type: 'array', items: { type: 'string' } },
-          rows: { type: 'array', description: 'kv: [key, value] pairs. table: arrays of cells; a cell is a string, {gauge, max, target?}, or {segments: [{value, kind: ok|active|warn|bad}], max?}.' },
+          rows: { type: 'array', description: 'kv: [key, value] pairs. table: arrays of cells; a cell is a string, {gauge, max, target?}, {segments: [{value, kind: ok|active|warn|bad}], max?}, or {heat, max?, label?}.' },
           footer: { type: 'array', description: 'table: a totals row drawn below a rule, cells as in rows.' },
           header: { type: 'array', items: { type: 'string' } },
           value: { type: 'number' },
@@ -285,14 +410,14 @@ Blocks (each {type, ...}):
 - box {title?, lines}               grey titled frame
 - text {lines}                      unframed lines
 - kv {title?, rows: [[key, value]]} aligned key/value, framed when titled
-- table {title?, header, rows, footer?}  cells are strings, {gauge, max, target?}, or {segments: [{value, kind}], max?}: one bar split ok green, active cyan, warn yellow, bad red, rest dim; footer is a totals row
+- table {title?, header, rows, footer?}  cells are strings, {gauge, max, target?}, {segments: [{value, kind}], max?}: one bar split ok green, active cyan, warn yellow, bad red, rest dim; or {heat, max?, label?}: the cell shaded dark to bright blue by heat/max, so a column reads as a heatmap; footer is a totals row
 - gauge {label?, value, max, target?, caption?}  12-cell bar. No target means progress: cyan while it fills, green when complete. A target means capacity: tick at target, green below, yellow from target, red at max
 - timeline {title?, low, high, lowLabel?, highLabel?, density?, marks?: [{at, kind?, label?}], legend?}  low/high/at take numbers or ISO timestamps; timestamp ends label as HH:MM UTC
     kinds: highlight ★, point ▲, active ●, error ✗, marker ◆, reference ·
 - phases {steps: [{name, status: complete|current|locked}]}  ✓●○ strip
 - options {options: [{key, label, disabled?}]}  [k] label grid; q sorts last; disabled rows dim with reason
 
-Any string may carry inline styles: {id:name} cyan, {range:a..b} bright blue, {measure:42} bold, {heading:x} bold, {ok:x} green, {warn:x} yellow, {bad:x} red, {info:x} dim.`
+Any string may carry inline styles: {id:name} cyan, {range:a..b} bright blue, {measure:42} bold, {heading:x} bold, {ok:x} green, {warn:x} yellow, {bad:x} red, {info:x} dim, {mark:x} a yellow highlighter behind the one thing to notice.`
 
 function merged(line: Line): Seg[] {
   const out: Seg[] = []
@@ -304,7 +429,7 @@ function merged(line: Line): Seg[] {
   return out
 }
 
-function paint($: EngineInterface, e: any, lines: Line[], paddingLeft = 0) {
+function paint($: EngineInterface, e: any, lines: Line[], paddingLeft = 0, plainProps: Record<string, unknown> = {}) {
   const { Box, Text } = $.ui.resolve(e) as any
   return (
     <Box flexDirection="column" paddingLeft={paddingLeft}>
@@ -312,11 +437,11 @@ function paint($: EngineInterface, e: any, lines: Line[], paddingLeft = 0) {
         const segs = merged(line)
         if (segs.length <= 1)
           return (
-            <Text wrap="truncate-end" {...(segs[0]?.style ? TEXT_PROPS[segs[0].style] : {})}>
+            <Text wrap="truncate-end" {...(segs[0]?.style ? TEXT_PROPS[segs[0].style] : plainProps)}>
               {segs[0]?.text || ' '}
             </Text>
           )
-        return <Text wrap="truncate-end">{segs.map(seg => (seg.style ? <Text {...TEXT_PROPS[seg.style]}>{seg.text}</Text> : seg.text))}</Text>
+        return <Text wrap="truncate-end" {...plainProps}>{segs.map(seg => (seg.style ? <Text {...TEXT_PROPS[seg.style]}>{seg.text}</Text> : seg.text))}</Text>
       })}
     </Box>
   )
@@ -450,7 +575,11 @@ const isQuestion = (paragraph: string) => {
   return text.endsWith('?') && !text.includes('\n') && text.length <= 200
 }
 
-type Bordered = { body: Line[]; border: Style; title: Line; pieces?: Piece[]; content?: unknown }
+type Bordered = { body: Line[]; border: Style; title: Line; pieces?: Piece[]; content?: unknown; shade?: string }
+
+// A callout's tint, dark enough that its text is drawn bright on it in a light theme as in a dark one.
+const SHADE: Partial<Record<Style, string>> = { bad: '#3a1f24', risk: '#3a2e1a' }
+const ON_SHADE = { color: 'whiteBright' }
 
 const bordered = (body: Line[], inner: number, border: Style = 'border', title: Line = []): Bordered => ({
   body: body.flatMap(line => wrap(line, inner)),
@@ -463,6 +592,12 @@ const prose = (pieces: Piece[], inner: number, border: Style = 'border', title: 
   ...bordered(pieces.flatMap(p => p.lines), inner, border, title),
   pieces,
 })
+
+// The ask word inside a question, shaded as the reply key: the "Go" of "… Go?".
+function keyed(line: Line, word: string): Line {
+  const at = line.map(s => s.text).join('').lastIndexOf(word)
+  return at < 0 ? line : restyle(line, at, at + word.length, 'reply')
+}
 
 const SPACER: Piece = { source: '', lines: [[]], units: [] }
 
@@ -511,8 +646,8 @@ async function placeProse($: EngineInterface, e: any, blocks: (Bordered | Code)[
 function drawBordered($: EngineInterface, e: any, b: Bordered, outer: number, props: Record<string, unknown> = {}) {
   const { Box } = $.ui.resolve(e) as any
   const box = (boxProps: Record<string, unknown>) => (
-    <Box {...boxProps} borderStyle="single" borderColor={TEXT_PROPS[b.border].color} width={outer} paddingX={1}>
-      {(b.content as never) ?? paint($, e, b.body)}
+    <Box {...boxProps} borderStyle="single" borderColor={TEXT_PROPS[b.border].color} width={outer} paddingX={1} {...(b.shade ? { backgroundColor: b.shade } : {})}>
+      {(b.content as never) ?? paint($, e, b.body, 0, b.shade ? ON_SHADE : {})}
     </Box>
   )
   if (!b.title.length) return box(props)
@@ -553,7 +688,8 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
       let titled = false
       const flushPending = () => {
         if (!pending.length) return
-        blocks.push(prose(pending, inner, tone, titled ? [] : titleLabel(inline(section.title!), titleStyle)))
+        const framed = prose(pending, inner, tone, titled ? [] : titleLabel(inline(section.title!), titleStyle))
+        blocks.push(section.isQuote ? { ...framed, shade: SHADE[tone] } : framed)
         blocks.push(...linkBlocks(pendingText, outer, tone))
         titled = true
         pending = []
@@ -586,7 +722,27 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
     }
   }
   if (closing) blocks.push(prose(markdownPieces(closing.trim(), inner, unitInner), inner, 'decision'), ...linkBlocks(closing, outer, 'decision'))
-  if (found) {
+  if (found?.approve) {
+    const word = found.approve
+    const fits = [...found.question].length <= outer - 6
+    const asked = inline(found.question)
+    const ask = found.question.trim().split(/(?<=[.!?])\s+/).pop()!.replace(/\?$/, '')
+    const title = ask.toLowerCase() === word ? keyed(asked, ask) : asked
+    const hang = (o: { key: string }) => o.key.length + 2
+    const step = (o: (typeof found.options)[number], w: number) =>
+      wrap([{ text: `${o.key}.`, style: 'bullet' as Style }, { text: ' ' }, ...inline(o.detail ? `${o.label} - ${o.detail}` : o.label)], w, hang(o))
+    const said = (o: (typeof found.options)[number]) => `${o.key}. ${o.label}${o.detail ? ` - ${o.detail}` : ''}`
+    const n = found.options.length
+    const footer: Line = [{ text: 'reply ', style: 'info' }, { text: ` ${word} `, style: 'reply' }, { text: ` to run all ${n} step${n === 1 ? '' : 's'} · or say what to change`, style: 'info' }]
+    const pieces: Piece[] = [
+      ...(fits ? [] : [whole(found.question, [title.map(seg => ({ ...seg, style: seg.style ?? ('heading' as Style) }))])]),
+      ...found.options.map(o => ({ source: said(o), lines: step(o, inner), units: wantsUnits ? [{ source: said(o), lines: step(o, inner - UNIT_ROOM) }] : [] })),
+      SPACER,
+      whole(word, [footer]),
+    ]
+    blocks.push(prose(pieces, inner, 'decision', fits ? titleLabel(title) : []))
+    if (found.after.length) blocks.push(prose(found.after.map(line => whole(line, [inline(line)])), inner, 'frame'))
+  } else if (found) {
     const fits = [...found.question].length <= outer - 6
     const heading = fits ? [] : [[{ text: found.question, style: 'heading' as Style }]]
     // Units draw each option on its own line, in the order options() lists them.
@@ -600,6 +756,7 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
     if (found.after.length) blocks.push(prose(found.after.map(line => whole(line, [inline(line)])), inner, 'frame'))
   }
   if (wantsUnits) await placeProse($, e, blocks, inner)
+  const anchored = ((await read($, anchorOf)) ?? {})[replyKey(e.props.text)]
   return (
     <Box key="reply" flexDirection="row">
       <Box width={2} flexShrink={0}>
@@ -615,6 +772,7 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
             drawBordered($, e, b, outer, { key: `block-${i}`, marginTop: i ? 1 : 0 })
           ),
         )}
+        {anchored ? <Text dimColor>{`◆ ${anchored}`}</Text> : null}
       </Box>
     </Box>
   )
@@ -727,6 +885,8 @@ const drawToolResult = async ($: any, e: any, next: any) => {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.tool.register({ name: 'show', description: DESCRIPTION, inputSchema: SCHEMA, isDeferred: false })
+    const index = await startAnchors($, e.cwd).catch(() => '')
+    await $.tool.register({ name: 'recall', description: index ? `${RECALL_DESCRIPTION}\n\n${index}` : RECALL_DESCRIPTION, inputSchema: RECALL_SCHEMA, isDeferred: false })
     await update($, raisesProse, () => false)
     for (const name of PROGRESS_NAMES) {
       try {
@@ -742,6 +902,10 @@ export const register: Register = on => {
     const input = e as any
     const tool = e.tool as string
     if (tool === TOOL) return { result: 'Displayed to the user inline. Do not repeat its contents verbatim.' } as never
+    if (tool === RECALL) {
+      await ingest($, RECALL_BUDGET_MS)
+      return { result: recall((await readKept($)).anchors, { id: input.id, query: input.query }) } as never
+    }
     const ran = (await next(e)) as any
     if (!input.agentId && tool !== TOOL) {
       const tests = tool === 'Bash' ? testCounts(bashText(ran.result) ?? '') : null
@@ -785,7 +949,10 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     const now = await $.clock.now()
-    if (!e.agentId && typeof e.answer === 'string') await update($, arc, turns => recordReply(turns ?? [], e.answer, now))
+    if (!e.agentId && typeof e.answer === 'string') {
+      await update($, arc, turns => recordReply(turns ?? [], e.answer, now))
+      await keepAnchor($, e.answer).catch(() => undefined)
+    }
     return done
   }).catch(($, e, next) => next(e))
 

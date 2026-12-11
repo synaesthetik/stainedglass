@@ -5,6 +5,7 @@ export type Counts = { read: number; cmd: number; edit: number; agent: number; w
 export type Finding = { title: string; tone: 'border' | 'ok' | 'warn' | 'bad' | 'ask' | 'plan' | 'find' | 'change' }
 export type Turn = {
   prompt: string
+  asked?: string
   at: number
   ms?: number
   counts: Counts
@@ -17,6 +18,22 @@ export type Turn = {
   prs: number[]
   branches: string[]
   todos?: string[]
+}
+// A turn worth coming back to, kept per repo across sessions: `id` is aN, numbered in order.
+export type Anchor = {
+  id: string
+  slug: string
+  title: string
+  gist: string
+  prompt: string
+  asked?: string
+  at: number
+  session: string
+  branch?: string
+  files: string[]
+  prs: number[]
+  todos?: string[]
+  text: string
 }
 export type Choice = { key: string; label: string; detail?: string; recommended?: boolean }
 // One unit of a frame: a sentence, a list item's sentence, a table row, an option or a fenced block, drawn on
@@ -33,6 +50,7 @@ declare module 'claude-code' {
       progress: Shaped<Record<string, Progress>>
       arc: Shaped<Turn[]>
       prose: boolean
+      anchorOf: Record<string, string>
     }
   }
   interface PluginComponents {
