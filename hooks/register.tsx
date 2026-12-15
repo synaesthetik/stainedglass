@@ -923,7 +923,7 @@ const drawToolResult = async ($: any, e: any, next: any) => {
 const HIGHLIGHT = {
   id: 'stainedglass:highlight',
   scope: 'session' as const,
-  text: "Replies here are drawn by stainedglass, which draws ==text== with a yellow highlighter. Put it on the one fact a decision or next step rests on, a few words such as ==isn't pushed== or ==3 tests fail==: at most once in a reply, never a whole sentence, and not when nothing needs the user's eye.",
+  text: `Replies here are drawn by stainedglass, which draws ==text== with a yellow highlighter. When a reply asks the user to approve or do something, put it on that action, a few words such as "Should I ==push it== and open the PR?"; with no ask, on the one fact they must act on, such as ==3 tests fail==. At most once in a reply, never a whole sentence, and not when nothing needs the user's eye.`,
 }
 
 export const register: Register = (on, options) => {
