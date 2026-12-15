@@ -920,7 +920,18 @@ const drawToolResult = async ($: any, e: any, next: any) => {
   return drawBordered($, e, bordered(lines, outerOf(e) - 4), outerOf(e), { marginLeft: 2 })
 }
 
+const HIGHLIGHT = {
+  id: 'stainedglass:highlight',
+  scope: 'session' as const,
+  text: "Replies here are drawn by stainedglass, which draws ==text== with a yellow highlighter. Put it on the one fact a decision or next step rests on, a few words such as ==isn't pushed== or ==3 tests fail==: at most once in a reply, never a whole sentence, and not when nothing needs the user's eye.",
+}
+
 export const register: Register = (on, options) => {
+  on('prompt.compose', async ($, e, next) => {
+    const composed = await next(e)
+    return e.surfaces.includes('terminal') ? { ...composed, sections: [...composed.sections, HIGHLIGHT] } : composed
+  })
+
   on('session.start', async ($, e, next) => {
     await $.tool.register({ name: 'show', description: DESCRIPTION, inputSchema: SCHEMA, isDeferred: false })
     if (options.anchors === true) {
