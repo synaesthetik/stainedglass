@@ -17,6 +17,8 @@ import type { Anchor } from './anchors'
 import type { Turn } from './arc'
 import type { Io, Snapshot } from './progress'
 import { overview } from './overview'
+import { applyColours, choicesFor, defaultOf, GROUPS, ROLES } from './colours'
+import type { Role } from './colours'
 import type { Row } from './overview'
 import type { Tone } from './sections'
 
@@ -934,7 +936,9 @@ const COPY = {
 export const register: Register = (on, options) => {
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
-    return e.surfaces.includes('terminal') ? { ...composed, sections: [...composed.sections, HIGHLIGHT, COPY] } : composed
+    if (!e.surfaces.includes('terminal')) return composed
+    const highlightOn = (await $.store.get('highlight').catch(() => undefined)) !== false
+    return { ...composed, sections: [...composed.sections, ...(highlightOn ? [HIGHLIGHT] : []), COPY] }
   })
 
   on('session.start', async ($, e, next) => {
@@ -945,6 +949,9 @@ export const register: Register = (on, options) => {
       await $.tool.register({ name: 'anchor', description: ANCHOR_DESCRIPTION, inputSchema: ANCHOR_SCHEMA, isDeferred: false })
     }
     await update($, raisesProse, () => false)
+    const kept = ((await $.store.get('colours')) ?? {}) as Record<string, string>
+    await update($, colours, () => kept)
+    await $.command.register({ name: 'stainedglass-configure', description: "Choose stainedglass's colours and switch its features on or off", immediate: true }).catch(() => undefined)
     for (const name of PROGRESS_NAMES) {
       try {
         await $.command.register({ name, description: 'Where this work stands: what shipped, what is in review and what is still to do', immediate: true })
@@ -975,6 +982,11 @@ export const register: Register = (on, options) => {
     }
     return ran as never
   }).catch(($, e, next) => next(e))
+
+  on('command.run', { command: 'stainedglass-configure' }, async $ => {
+    await $.ui.open({ id: CONFIGURE, title: 'stainedglass colours', focus: true, closeOnEscape: true })
+    return {}
+  })
 
   on('command.run', async ($, e, next) => {
     if (!progressName || e.command !== progressName) return next(e)
@@ -1014,16 +1026,81 @@ export const register: Register = (on, options) => {
     return done
   }).catch(($, e, next) => next(e))
 
-  on('ui.render', { component: 'AbovePrompt' }, drawAbovePrompt)
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => (await tint($), drawAbovePrompt($, e, next)))
 
-  on('ui.render', { component: 'AssistantMessage' }, drawAssistantMessage)
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => (await tint($), drawAssistantMessage($, e, next)))
 
   // Runs after any other mod's hook on the prose component: draws the frame's body as it always has.
   on('ui.render', { plugin: 'stainedglass', component: 'prose' }, async ($, e) => e.props.drawn as never)
 
-  on('ui.render', { component: 'ToolGroup' }, drawToolGroup)
+  on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => (await tint($), drawToolGroup($, e, next)))
 
-  on('ui.render', { component: 'ToolUse' }, drawToolUse)
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => (await tint($), drawToolUse($, e, next)))
 
-  on('ui.render', { component: 'ToolResult' }, drawToolResult)
+  on('ui.render', { component: 'ToolResult' }, async ($, e, next) => (await tint($), drawToolResult($, e, next)))
+
+  on('ui.render', { component: 'Pane', requestId: CONFIGURE }, ($, e) => drawConfigure($, e, options.anchors === true))
+}
+
+// Colours picked in /stainedglass-configure. A drawing reads them first, so a new pick redraws it.
+const colours = atom({ plugin: 'stainedglass', key: 'colours' } as const, {} as Record<string, string>)
+async function tint($: any) {
+  applyColours((await read($, colours)) ?? {})
+}
+
+const CONFIGURE = 'configure'
+const ON_OFF = [{ value: 'on' }, { value: 'off' }]
+
+async function pickColour($: any, style: string, value: string) {
+  const role = ROLES.find(r => r.style === style)!
+  const next = await update($, colours, c => {
+    const { [style]: _, ...rest } = c ?? {}
+    return value === defaultOf(role) ? rest : { ...rest, [style]: value }
+  })
+  await $.store.set('colours', next)
+}
+
+async function drawConfigure($: any, e: any, anchorsOn: boolean) {
+  const { Box, Text, Select, Button } = $.ui.resolve(e)
+  const picked = (await read($, colours)) ?? {}
+  applyColours(picked)
+  const highlightOn = (await $.store.get('highlight')) !== false
+  const sample = (r: Role) =>
+    r.part === 'backgroundColor' ? <Text {...TEXT_PROPS[r.style]}> {r.label} </Text> : <Text {...TEXT_PROPS[r.style]}>{'━━ ' + r.label}</Text>
+  return (
+    <Box flexDirection="column" paddingX={1}>
+      {GROUPS.map(g => (
+        <Box key={g.title} flexDirection="column" marginBottom={1}>
+          <Text {...TEXT_PROPS.heading}>{g.title}</Text>
+          {g.roles.map(r => {
+            const current = picked[r.style] ?? defaultOf(r)
+            return (
+              <Box key={r.style} flexDirection="row">
+                <Box width={18}>{sample(r)}</Box>
+                <Select
+                  key={`colour:${r.style}`}
+                  options={choicesFor(r, current).map(value => ({ value, label: value === defaultOf(r) ? `${value} (default)` : value }))}
+                  value={current}
+                  onSelect={(value: string) => void pickColour($, r.style, value)}
+                />
+              </Box>
+            )
+          })}
+        </Box>
+      ))}
+      <Text {...TEXT_PROPS.heading}>Features</Text>
+      <Box flexDirection="row">
+        <Box width={18}><Text>anchors</Text></Box>
+        <Select key="anchors" options={ON_OFF} value={anchorsOn ? 'on' : 'off'} onSelect={(value: string) => void $.config.set({ key: 'stainedglass.anchors', value: value === 'on' })} />
+      </Box>
+      <Box flexDirection="row" marginBottom={1}>
+        <Box width={18}><Text>highlight guidance</Text></Box>
+        <Select key="highlight" options={ON_OFF} value={highlightOn ? 'on' : 'off'} onSelect={(value: string) => void $.store.set('highlight', value === 'on')} />
+      </Box>
+      <Box flexDirection="row" gap={2}>
+        <Button key="reset" label="Reset colours" onPress={async () => { await update($, colours, () => ({})); await $.store.set('colours', {}) }} />
+        <Button key="done" label="Done" onPress={() => $.ui.close({ id: CONFIGURE })} />
+      </Box>
+    </Box>
+  )
 }

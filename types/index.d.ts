@@ -55,6 +55,7 @@ declare module 'claude-code' {
       arc: Shaped<Turn[]>
       prose: boolean
       anchorOf: Record<string, string>
+      colours: Record<string, string>
     }
   }
   interface PluginComponents {
