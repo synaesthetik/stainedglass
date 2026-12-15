@@ -882,11 +882,13 @@ const drawToolResult = async ($: any, e: any, next: any) => {
   return drawBordered($, e, bordered(lines, outerOf(e) - 4), outerOf(e), { marginLeft: 2 })
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.tool.register({ name: 'show', description: DESCRIPTION, inputSchema: SCHEMA, isDeferred: false })
-    const index = await startAnchors($, e.cwd).catch(() => '')
-    await $.tool.register({ name: 'recall', description: index ? `${RECALL_DESCRIPTION}\n\n${index}` : RECALL_DESCRIPTION, inputSchema: RECALL_SCHEMA, isDeferred: false })
+    if (options.anchors === true) {
+      const index = await startAnchors($, e.cwd).catch(() => '')
+      await $.tool.register({ name: 'recall', description: index ? `${RECALL_DESCRIPTION}\n\n${index}` : RECALL_DESCRIPTION, inputSchema: RECALL_SCHEMA, isDeferred: false })
+    }
     await update($, raisesProse, () => false)
     for (const name of PROGRESS_NAMES) {
       try {
