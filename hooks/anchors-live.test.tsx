@@ -147,4 +147,21 @@ test('with anchors left off, as by default, nothing is read or kept and there is
   expect([...store.keys()].filter(k => k.startsWith('anchors'))).toEqual([])
   expect(Object.keys(tools)).toContain('show')
   expect(Object.keys(tools)).not.toContain('recall')
+  expect(Object.keys(tools)).not.toContain('anchor')
+})
+
+const ASKED = 'Two ways:\n\n1. Inline [recommended]\n2. Pane\n\nWhich one?'
+
+test('Claude keeps a settled decision with the anchor tool, in place of the question it asked, and recall gives the answer and why', ON, async ($, on) => {
+  const tools: Record<string, string> = {}
+  const { store } = host(on, new Map(), [], {}, tools)
+  await start($)
+  expect(tools.anchor).toMatch(/own words/)
+  await ($ as any).turn.start({ text: 'progress?', turnId: 'u1' })
+  await ($ as any).turn.complete({ turnId: 'u1', reason: 'answer', durationMs: 1, isAborted: false, answer: ASKED })
+  await ($ as any).turn.start({ text: 'go with 1, the pane pops up every time', turnId: 'u2' })
+  const kept = (await $.tool.call({ tool: 'mcp__stainedglass__anchor', decision: 'Where should progress draw?', answer: 'inline under the command', why: 'the pane took focus every time' } as never)) as any
+  expect(kept.result).toBe('Kept as a2.')
+  expect((store.get('anchors-7:/r') as any).anchors.map((a: any) => [a.id, a.source ?? null])).toEqual([['a1', null], ['a2', 'claude']])
+  expect(await recall($, { id: 'a2' })).toContain('why: the pane took focus every time')
 })
