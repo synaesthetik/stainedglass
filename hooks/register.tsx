@@ -925,11 +925,16 @@ const HIGHLIGHT = {
   scope: 'session' as const,
   text: `Replies here are drawn by stainedglass, which draws ==text== with a yellow highlighter. When a reply asks the user to approve or do something, put it on that action, a few words such as "Should I ==push it== and open the PR?"; with no ask, on the one fact they must act on, such as ==3 tests fail==. At most once in a reply, never a whole sentence, and not when nothing needs the user's eye.`,
 }
+const COPY = {
+  id: 'stainedglass:copy',
+  scope: 'session' as const,
+  text: 'Text the user will copy or send on (a draft message, an email, a PR or commit description) goes in a ```text fence, which stainedglass draws unframed so it copies cleanly; never in a > quote, which draws as a red Important callout. Keep > for warnings the user must not miss.',
+}
 
 export const register: Register = (on, options) => {
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
-    return e.surfaces.includes('terminal') ? { ...composed, sections: [...composed.sections, HIGHLIGHT] } : composed
+    return e.surfaces.includes('terminal') ? { ...composed, sections: [...composed.sections, HIGHLIGHT, COPY] } : composed
   })
 
   on('session.start', async ($, e, next) => {

@@ -14,7 +14,7 @@ Coloured panes for Claude Code replies, inline panels, and an inline progress ov
 - questions: magenta
 - everything else: gold
 
-Inline code is blue, file paths are blue, numbers are pink, and bold lead-ins are pink. A list of choices becomes a keyed decision box, with the recommended choice in green. A plan put up for a go-ahead ("… Go?") draws as numbered steps, with the word to reply on a cyan chip. `==text==` gets a yellow highlighter, and Claude is asked to put it on what a reply asks of you ("Should I `==push it==`?"), or else the one fact you must act on, at most once a reply. A `>` callout is shaded, and a `show` table cell `{heat, max}` is shaded by its value. Code sits between markdown fences, so a copy pastes cleanly.
+Inline code is blue, file paths are blue, numbers are pink, and bold lead-ins are pink. A list of choices becomes a keyed decision box, with the recommended choice in green. A plan put up for a go-ahead ("… Go?") draws as numbered steps, with the word to reply on a cyan chip. `==text==` gets a yellow highlighter, and Claude is asked to put it on what a reply asks of you ("Should I `==push it==`?"), or else the one fact you must act on, at most once a reply. A `>` callout is shaded, but a quote introduced by a line ending in a colon ("Draft for the team:") is material to copy, so it draws as a plain text block; Claude is asked to put drafts and messages in a ` ```text ` fence to begin with. And a `show` table cell `{heat, max}` is shaded by its value. Code sits between markdown fences, so a copy pastes cleanly.
 
 ![A show panel: banner, step strip, a regions table with segmented state bars, CPU gauges and a totals row, a timeline with stacked labels, and a still-open list](docs/show.svg)
 
