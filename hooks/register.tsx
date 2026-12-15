@@ -777,7 +777,7 @@ function drawLink($: EngineInterface, e: any, b: Code, props: Record<string, unk
 const hasText = (b: Bordered) => b.body.some(line => line.some(seg => seg.text.trim()))
 
 const drawAssistantMessage = async ($: any, e: any, next: any) => {
-  if (e.props.isSummary || !e.props.text.trim()) return next(e)
+  if (!e.props.text.trim()) return next(e)
   const { Box, Text } = $.ui.resolve(e) as any
   const outer = outerOf(e)
   const inner = outer - 4
@@ -874,6 +874,10 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
     blocks.push({ ...prose(choices, inner, 'decision', fits ? titleLabel(found.question) : []), copy: found.source })
     if (found.after.length) blocks.push(prose(found.after.map(line => whole(line, [inline(line)])), inner, 'frame'))
   }
+  // A summary row holds the engine's summary of what the model wrote between two tool calls. Drawn here it
+  // loses the engine's faint ` · summary` mark, so its last box is titled `summary` in its place.
+  const last = e.props.isSummary ? [...blocks].reverse().find((b): b is Bordered => !('code' in b)) : undefined
+  if (last && !last.title.length) last.title = titleLabel('summary', 'info')
   if (wantsUnits) await placeProse($, e, blocks, inner)
   const anchored = ((await read($, anchorOf)) ?? {})[replyKey(e.props.text)]
   return (
