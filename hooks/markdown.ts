@@ -29,15 +29,19 @@ export function inline(text: string, base?: Style, urlBelow = false): Line {
   }
   let last = 0
   for (const m of text.matchAll(INLINE)) {
-    plain(text.slice(last, m.index))
+    // A bare URL is drawn on its own link row under the frame, so it leaves its sentence with the space before it.
+    const drop = urlBelow && m[7] !== undefined
+    const before = text.slice(last, m.index)
+    plain(drop ? before.trimEnd() : before)
     if (m[1] !== undefined) line.push({ text: m[1], style: PATH.test(m[1]) ? 'path' : 'code' })
     else if (m[2] !== undefined || m[3] !== undefined) line.push(...inline((m[2] ?? m[3])!, 'strong', urlBelow))
     else if (m[4] !== undefined) line.push({ text: m[4], style: 'link' })
     else if (m[6] !== undefined) line.push(...inline(m[6], 'em', urlBelow))
     // Code, bold and links inside a mark keep its shading, so the highlight runs unbroken.
     else if (m[8] !== undefined) line.push(...inline(m[8], 'mark', urlBelow).map(seg => ({ ...seg, style: 'mark' as const })))
-    else line.push({ text: urlBelow ? '(link below)' : m[7]!, style: 'link' })
+    else if (!drop) line.push({ text: m[7]!, style: 'link' })
     last = m.index! + m[0].length
+    if (drop && !before.trim()) last += text.slice(last).match(/^\s*/)![0].length
   }
   plain(text.slice(last))
   return base ? line : replyKeys(line)

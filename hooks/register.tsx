@@ -515,10 +515,10 @@ const codeLines = (part: { lang: string; code: string }, outer: number, title?: 
   fence(),
 ]
 
-const linkBlocks = (text: string, outer: number, tone: Style = 'border') =>
-  urls(text).map(url => ({
-    code: [rule([{ text: 'link', style: 'comment' }], outer, tone), ...wrap([{ text: url, style: 'link' }], outer), rule([], outer, tone)],
-  }))
+const LINK_LABEL: Line = [{ text: 'link', style: 'comment' }]
+
+const linkBlocks = (text: string, outer: number, tone: Style = 'border'): Code[] =>
+  urls(text).map(url => ({ code: [rule(LINK_LABEL, outer, tone), ...wrap([{ text: url, style: 'link' }], outer), rule([], outer, tone)], link: url }))
 
 function glyph(p: any): Seg {
   if (p.isRunning) return { text: '●', style: 'id' }
@@ -655,7 +655,8 @@ const UNIT_ROOM = 4
 const whole = (source: string, lines: Line[]): Piece => ({ source, lines, units: [{ source, lines }] })
 
 // An unboxed fenced block keeps its markdown, so it is raised as one unit.
-type Code = { code: Line[]; source?: string; content?: unknown }
+// A link row sets `link`: its label is a button that copies the URL.
+type Code = { code: Line[]; source?: string; content?: unknown; link?: string }
 const fenced = (part: { lang: string; code: string }) => '```' + part.lang + '\n' + part.code + '\n```'
 
 // Each frame of a reply, and each fenced block, is raised as stainedglass's `prose` component: the body as
@@ -729,6 +730,24 @@ function drawBordered($: EngineInterface, e: any, b: Bordered, outer: number, pr
   )
 }
 
+// The label sits over the rule's own `link`, three cells in, as a box's title sits over its border.
+function drawLink($: EngineInterface, e: any, b: Code, props: Record<string, unknown>) {
+  const { Box, Button } = $.ui.resolve(e) as any
+  return (
+    <Box {...props} flexDirection="column">
+      {paint($, e, b.code)}
+      <Box position="absolute" top={0} left={2}>
+        <Button key={`copy:${String(props.key)}`} plain onPress={(press: any) => copyBox($, b.link!, press.surface)}>
+          {lineText($, e, titleLabel(LINK_LABEL, 'comment'))}
+        </Button>
+      </Box>
+    </Box>
+  )
+}
+
+// A paragraph that was only URLs has nothing left to frame once they move to their link rows.
+const hasText = (b: Bordered) => b.body.some(line => line.some(seg => seg.text.trim()))
+
 const drawAssistantMessage = async ($: any, e: any, next: any) => {
   if (e.props.isSummary || !e.props.text.trim()) return next(e)
   const { Box, Text } = $.ui.resolve(e) as any
@@ -788,7 +807,8 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
       for (const paragraph of part.text.split(/\n\s*\n/)) {
         if (!paragraph.trim()) continue
         const tone: Style = isQuestion(paragraph) ? 'decision' : 'frame'
-        blocks.push(prose(markdownPieces(paragraph, inner, unitInner), inner, tone), ...linkBlocks(paragraph, outer, tone))
+        const framed = prose(markdownPieces(paragraph, inner, unitInner), inner, tone)
+        blocks.push(...(hasText(framed) ? [framed] : []), ...linkBlocks(paragraph, outer, tone))
       }
     }
   }
@@ -835,7 +855,9 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
       </Box>
       <Box flexDirection="column">
         {blocks.map((b, i) =>
-          'code' in b ? (
+          'code' in b && b.link ? (
+            drawLink($, e, b, { key: `block-${i}`, marginTop: i ? 1 : 0 })
+          ) : 'code' in b ? (
             <Box key={`block-${i}`} marginTop={i ? 1 : 0}>
               {(b.content as never) ?? paint($, e, b.code)}
             </Box>
