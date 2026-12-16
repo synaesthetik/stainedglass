@@ -708,9 +708,12 @@ const host = (on: any, env: Record<string, string> = { CMUX_BUNDLED_CLI_PATH: '/
   return ran
 }
 
-test('a shell code box gets a play button after its title; other code boxes do not', async ($, on) => {
+test('a shell code box gets a play button at the right end of its top border; other code boxes do not', async ($, on) => {
   const ui = await mount($, on, 'Run:\n\n```bash\nls -la\n```\n\nDraft:\n\n```text\nhello\n```\n\n```ts\nconst a = 1\n```')
-  expect((await ui.findAll({ type: 'Text', text: /^▶ $/ })).length).toBe(1)
+  expect((await ui.findAll({ type: 'Text', text: /^ ▶ $/ })).length).toBe(1)
+  // The play button sits at the far end of the top border, away from the title that copies.
+  const overlays = (await ui.findAll({ type: 'Box' })).filter((b: any) => b.props.position === 'absolute')
+  expect(overlays.map((b: any) => b.props.left)).toContain(92)
   await ui.unmount()
 })
 

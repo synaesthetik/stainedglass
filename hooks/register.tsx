@@ -723,18 +723,22 @@ function drawBordered($: EngineInterface, e: any, b: Bordered, outer: number, pr
     </Button>
   )
   const title = !copies ? paint($, e, [b.title]) : button(b.title.length ? b.title : COPY_LABEL)
+  // The play button sits at the far end of the top border, away from the title that copies, so a press meant
+  // to copy never runs anything.
   const play = b.run ? (
-    <Button key={`run:${String(props.key ?? 'box')}`} plain onPress={(press: any) => runInTerminal($, b.run!, press.surface)}>
-      {lineText($, e, [{ text: '▶ ', style: 'ok' }])}
-    </Button>
+    <Box position="absolute" top={0} left={outer - 4}>
+      <Button key={`run:${String(props.key ?? 'box')}`} plain onPress={(press: any) => runInTerminal($, b.run!, press.surface)}>
+        {lineText($, e, [{ text: ' ▶ ', style: 'ok' }])}
+      </Button>
+    </Box>
   ) : null
   return (
     <Box {...props} flexDirection="column">
       {box({})}
-      <Box position="absolute" top={0} left={1} flexDirection="row">
+      <Box position="absolute" top={0} left={1}>
         {title}
-        {play}
       </Box>
+      {play}
     </Box>
   )
 }
