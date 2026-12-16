@@ -44,6 +44,14 @@ export const ROLES = GROUPS.flatMap(g => g.roles)
 const NAMES = ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'gray']
 const HEXES = ['#e06c75', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2', '#e5a04b', '#b8a557']
 export const PALETTE = [...NAMES.flatMap(n => (n === 'gray' ? [n] : [n, `${n}Bright`])), ...HEXES]
+// Fills for the shading roles: dark ones first, then the bright ones. All hex, so the text on them can be worked out.
+export const FILLS = ['#4a3d1c', '#4a2f1c', '#1f4a4f', '#1f3a5c', '#2e3d22', '#3d2645', '#4a2228', '#2e3440', ...HEXES]
+
+// Dark text on a bright fill, light text on a dark one.
+const textOn = (fill: string) => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(fill.slice(i, i + 2), 16))
+  return 0.299 * r! + 0.587 * g! + 0.114 * b! > 140 ? '#1c1c1c' : '#f0f0f0'
+}
 
 const DEFAULTS = Object.fromEntries(ROLES.map(r => [r.style, { ...TEXT_PROPS[r.style] }])) as Record<Style, (typeof TEXT_PROPS)[Style]>
 
@@ -51,10 +59,14 @@ export const defaultOf = (r: Role) => DEFAULTS[r.style]![r.part]!
 
 // Each role's colour, with the picks laid over the defaults; TEXT_PROPS is what every drawing reads.
 export function applyColours(picked: Colours) {
-  for (const r of ROLES) TEXT_PROPS[r.style] = { ...DEFAULTS[r.style], ...(picked[r.style] ? { [r.part]: picked[r.style] } : {}) }
+  for (const r of ROLES) {
+    const pick = picked[r.style]
+    const over = !pick ? {} : r.part === 'backgroundColor' && pick.startsWith('#') ? { backgroundColor: pick, color: textOn(pick) } : { [r.part]: pick }
+    TEXT_PROPS[r.style] = { ...DEFAULTS[r.style], ...over }
+  }
 }
 
-export const choicesFor = (r: Role, current: string) => [...new Set([defaultOf(r), ...PALETTE, current])]
+export const choicesFor = (r: Role, current: string) => [...new Set([defaultOf(r), ...(r.part === 'backgroundColor' ? FILLS : PALETTE), current])]
 
 // The colour a step left (-1) or right (+1) from the current one lands on, wrapping at the ends.
 export function stepColour(r: Role, current: string, by: number) {

@@ -457,7 +457,7 @@ Blocks (each {type, ...}):
 - phases {steps: [{name, status: complete|current|locked}]}  ✓●○ strip
 - options {options: [{key, label, disabled?}]}  [k] label grid; q sorts last; disabled rows dim with reason
 
-Any string may carry inline styles: {id:name} cyan, {range:a..b} bright blue, {measure:42} bold, {heading:x} bold, {ok:x} green, {warn:x} yellow, {bad:x} red, {info:x} dim, {mark:x} a yellow highlighter behind the one thing to notice.`
+Any string may carry inline styles: {id:name} cyan, {range:a..b} bright blue, {measure:42} bold, {heading:x} bold, {ok:x} green, {warn:x} yellow, {bad:x} red, {info:x} dim, {mark:x} an amber highlighter behind the one thing to notice.`
 
 function merged(line: Line): Seg[] {
   const out: Seg[] = []
@@ -925,7 +925,7 @@ const drawToolResult = async ($: any, e: any, next: any) => {
 const HIGHLIGHT = {
   id: 'stainedglass:highlight',
   scope: 'session' as const,
-  text: `Replies here are drawn by stainedglass, which draws ==text== with a yellow highlighter. When a reply asks the user to approve or do something, put it on that action, a few words such as "Should I ==push it== and open the PR?"; with no ask, on the one fact they must act on, such as ==3 tests fail==. At most once in a reply, never a whole sentence, and not when nothing needs the user's eye.`,
+  text: `Replies here are drawn by stainedglass, which draws ==text== with an amber highlighter. When a reply asks the user to approve or do something, put it on that action, a few words such as "Should I ==push it== and open the PR?"; with no ask, on the one fact they must act on, such as ==3 tests fail==. At most once in a reply, never a whole sentence, and not when nothing needs the user's eye.`,
 }
 const COPY = {
   id: 'stainedglass:copy',

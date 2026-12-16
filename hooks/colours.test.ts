@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
-import { arrow, ROLES, stepColour, STOPS } from './colours'
+import { applyColours, arrow, choicesFor, ROLES, stepColour, STOPS } from './colours'
+import { TEXT_PROPS } from './draw'
 
 const role = (style: string) => ROLES.find(r => r.style === style)!
 
@@ -25,4 +26,20 @@ test('a colour steps through the default and the palette, wrapping at both ends'
   expect(stepColour(role('change'), 'red', -1)).toBe('#c678dd')
   expect(stepColour(role('find'), 'blueBright', -1)).toBe('#b8a557')
   expect(stepColour(role('find'), '#b8a557', 1)).toBe('blueBright')
+})
+
+test('a shading role offers dark and bright fills, all hex, so its text colour can be worked out', () => {
+  const fills = choicesFor(role('mark'), '#4a3d1c')
+  expect(fills[0]).toBe('#4a3d1c')
+  expect(fills).toEqual(expect.arrayContaining(['#e5c07b', '#1f4a4f', '#2e3440']))
+  expect(fills.every(f => f.startsWith('#'))).toBe(true)
+})
+
+test('a picked fill takes dark text when it is bright and light text when it is dark; the default keeps its own', () => {
+  applyColours({ mark: '#e5c07b' })
+  expect(TEXT_PROPS.mark).toEqual({ color: '#1c1c1c', backgroundColor: '#e5c07b' })
+  applyColours({ mark: '#1f4a4f' })
+  expect(TEXT_PROPS.mark.color).toBe('#f0f0f0')
+  applyColours({})
+  expect(TEXT_PROPS.mark).toEqual({ color: '#f0d58a', backgroundColor: '#4a3d1c' })
 })

@@ -83,7 +83,7 @@ export const TEXT_PROPS: Record<Style, { color?: string; backgroundColor?: strin
   frame: { color: '#b8a557' },
   risk: { color: '#e5a04b' },
   fence: { color: '#3d7a3d' },
-  mark: { color: '#1c1c1c', backgroundColor: '#e5c07b' },
+  mark: { color: '#f0d58a', backgroundColor: '#4a3d1c' },
   reply: { color: '#1c1c1c', backgroundColor: '#56b6c2', bold: true },
   heat0: { color: 'whiteBright', backgroundColor: '#22344a' },
   heat1: { color: 'whiteBright', backgroundColor: '#264d6e' },

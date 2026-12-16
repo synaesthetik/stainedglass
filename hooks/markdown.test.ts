@@ -134,7 +134,8 @@ test('==text== is a highlighter mark: the markers drop and the text takes the ma
   const line = inline('The fix is ==one line== in `draw.ts`.')
   expect(line.map(s => s.text).join('')).toBe('The fix is one line in draw.ts.')
   expect(styleOf([line], 'one line')).toBe('mark')
-  expect(TEXT_PROPS.mark.backgroundColor).toBeTruthy()
+  // A muted amber fill with pale gold text: it marks the words without being the loudest thing in the reply.
+  expect(TEXT_PROPS.mark).toEqual({ color: '#f0d58a', backgroundColor: '#4a3d1c' })
   const nested = inline('Should I ==check each against `main` and **list** 3== of them?')
   expect(nested.filter(s => /main|list|3|check/.test(s.text)).map(s => s.style)).toEqual(nested.filter(s => /main|list|3|check/.test(s.text)).map(() => 'mark'))
   expect(styleOf([nested], 'main')).toBe('mark')
