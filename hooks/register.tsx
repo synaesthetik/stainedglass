@@ -613,11 +613,13 @@ const isQuestion = (paragraph: string) => {
 
 // `copy` is what a press on the box's title puts on the clipboard, where the body's pieces do not say it.
 // `run` is a shell block's code, for its play button; `isCode` raises it to mods with the `code` tone.
-type Bordered = { body: Line[]; border: Style; title: Line; pieces?: Piece[]; content?: unknown; shade?: string; copy?: string; run?: string; isCode?: boolean }
+// `isMuted` draws a summary row: a rounded gray outline round dim text.
+type Bordered = { body: Line[]; border: Style; title: Line; pieces?: Piece[]; content?: unknown; shade?: string; copy?: string; run?: string; isCode?: boolean; isMuted?: boolean }
 
 // A callout's tint, dark enough that its text is drawn bright on it in a light theme as in a dark one.
 const SHADE: Partial<Record<Style, string>> = { bad: '#3a1f24', risk: '#3a2e1a' }
 const ON_SHADE = { color: 'whiteBright' }
+const MUTED = { dimColor: true }
 
 const bordered = (body: Line[], inner: number, border: Style = 'border', title: Line = []): Bordered => ({
   body: body.flatMap(line => wrap(line, inner)),
@@ -709,9 +711,10 @@ const COPY_LABEL = titleLabel('⊡', 'info')
 // `⊡` where its title would be.
 function drawBordered($: EngineInterface, e: any, b: Bordered, outer: number, props: Record<string, unknown> = {}) {
   const { Box, Button } = $.ui.resolve(e) as any
+  const plain = b.shade ? ON_SHADE : b.isMuted ? MUTED : {}
   const box = (boxProps: Record<string, unknown>) => (
-    <Box {...boxProps} borderStyle="single" borderColor={TEXT_PROPS[b.border].color} width={outer} paddingX={1} {...(b.shade ? { backgroundColor: b.shade } : {})}>
-      {(b.content as never) ?? paint($, e, b.body, 0, b.shade ? ON_SHADE : {})}
+    <Box {...boxProps} borderStyle={b.isMuted ? 'round' : 'single'} borderColor={TEXT_PROPS[b.border].color} width={outer} paddingX={1} {...(b.shade ? { backgroundColor: b.shade } : {})}>
+      {(b.content as never) ?? paint($, e, b.body, 0, plain)}
     </Box>
   )
   const text = copyText(b)
@@ -878,6 +881,11 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
   // loses the engine's faint ` · summary` mark, so its last box is titled `summary` in its place.
   const last = e.props.isSummary ? [...blocks].reverse().find((b): b is Bordered => !('code' in b)) : undefined
   if (last && !last.title.length) last.title = titleLabel('summary', 'info')
+  // It is the engine's paraphrase, not the answer, so it reads as background: every box gray and rounded, its
+  // text dim with no inline colours.
+  if (e.props.isSummary)
+    for (const b of blocks)
+      if (!('code' in b)) Object.assign(b, { border: 'summary', isMuted: true, run: undefined, body: b.body.map(line => line.map(seg => ({ text: seg.text }))) })
   if (wantsUnits) await placeProse($, e, blocks, inner)
   const anchored = ((await read($, anchorOf)) ?? {})[replyKey(e.props.text)]
   return (
