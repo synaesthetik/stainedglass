@@ -703,6 +703,44 @@ test("a link row's label copies its URL", async ($, on) => {
   await ui.unmount()
 })
 
+// A host inside cmux with a zsh login shell; `ran` gets each argv the mod runs.
+const host = (on: any, env: Record<string, string> = { CMUX_BUNDLED_CLI_PATH: '/A/cmux', SHELL: '/bin/zsh' }) => {
+  const ran: string[][] = []
+  on('process.run', (_: any, e: any) => {
+    if (e.argv[0] === 'printenv') return { value: { exitCode: env[e.argv[1]] ? 0 : 1, stdout: env[e.argv[1]] ? `${env[e.argv[1]]}\n` : '', stderr: '' } }
+    ran.push(e.argv)
+    return { value: { exitCode: 0, stdout: '', stderr: '' } }
+  })
+  return ran
+}
+
+test('a shell fence gets a play button on its opening fence; other fences do not', async ($, on) => {
+  const ui = await mount($, on, 'Run:\n\n```bash\nls -la\n```\n\nDraft:\n\n```text\nhello\n```\n\n```ts\nconst a = 1\n```')
+  expect((await ui.findAll({ type: 'Text', text: /^▶$/ })).length).toBe(1)
+  await ui.unmount()
+})
+
+test('the play button opens a new terminal with the command on its prompt, not run', async ($, on) => {
+  const seen = clipboard(on)
+  const ran = host(on)
+  const ui = await mount($, on, '```bash\nkubectl get pods\n```')
+  await $.ui.press({ plugin: 'stainedglass', key: 'run:block-0' })
+  expect(ran).toEqual([['/A/cmux', 'new-split', 'right', '--command', " print -z -- 'kubectl get pods'; clear"]])
+  expect(seen.toasts).toEqual(['Opened in cmux · press Enter to run'])
+  await ui.unmount()
+})
+
+test('without zsh the play button copies the command instead', async ($, on) => {
+  const seen = clipboard(on)
+  const ran = host(on, { SHELL: '/bin/bash' })
+  const ui = await mount($, on, '```sh\nmake test\n```')
+  await $.ui.press({ plugin: 'stainedglass', key: 'run:block-0' })
+  expect(ran).toEqual([])
+  expect(seen.copied).toEqual(['make test'])
+  expect(seen.toasts).toEqual(['Copied the command (opening a terminal needs zsh)'])
+  await ui.unmount()
+})
+
 const TITLE_COPIES: [string, string, string][] = [
   ['a bold label with text after it copies the whole line as written', '**Why it broke:** the cache was `cold`.\n\nMore here.', '**Why it broke:** the cache was `cold`.\n\nMore here.'],
   ['a bold-led item copies its whole line', '1. **Lead** the rest of it\n2. **Next** more', '1. **Lead** the rest of it'],

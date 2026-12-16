@@ -7,6 +7,7 @@ import type { Block, Line, Seg, StepStatus, Style } from './draw'
 import { splitOptions } from './gates'
 import { changeCounts, counts, diffLines, headLines, langOf, shortPath } from './files'
 import { highlight } from './highlight'
+import { launchArgv, SHELL_LANGS, terminalOf } from './launch'
 import { inline, markdownPieces, restyle, urls } from './markdown'
 import type { Piece } from './markdown'
 import { splitSections } from './sections'
@@ -655,8 +656,13 @@ const UNIT_ROOM = 4
 const whole = (source: string, lines: Line[]): Piece => ({ source, lines, units: [{ source, lines }] })
 
 // An unboxed fenced block keeps its markdown, so it is raised as one unit.
-// A link row sets `link`: its label is a button that copies the URL.
-type Code = { code: Line[]; source?: string; content?: unknown; link?: string }
+// A link row sets `link`: its label is a button that copies the URL. A shell fence sets `run`: a play button
+// at `row`, `col` of the block opens a terminal with `code` on its prompt.
+type Code = { code: Line[]; source?: string; content?: unknown; link?: string; run?: { code: string; row: number; col: number } }
+
+// The play button sits one cell after the fence's language, on the fence's row.
+const runOf = (part: { lang: string; code: string }, row: number) =>
+  SHELL_LANGS.has(part.lang) ? { run: { code: part.code, row, col: 3 + part.lang.length + 1 } } : {}
 const fenced = (part: { lang: string; code: string }) => '```' + part.lang + '\n' + part.code + '\n```'
 
 // Each frame of a reply, and each fenced block, is raised as stainedglass's `prose` component: the body as
@@ -730,17 +736,44 @@ function drawBordered($: EngineInterface, e: any, b: Bordered, outer: number, pr
   )
 }
 
-// The label sits over the rule's own `link`, three cells in, as a box's title sits over its border.
-function drawLink($: EngineInterface, e: any, b: Code, props: Record<string, unknown>) {
+async function hostEnv($: EngineInterface, name: string): Promise<string | undefined> {
+  const ran = await $.process.run(['printenv', name]).catch(() => null)
+  return ran?.exitCode === 0 ? ran.stdout.trim() || undefined : undefined
+}
+
+async function runInTerminal($: EngineInterface, code: string, surface: any) {
+  if (!(await hostEnv($, 'SHELL'))?.endsWith('zsh')) {
+    const done = await $.ui.copy({ text: code.replace(/\n+$/, ''), surface })
+    return void $.ui.toast(done.isCopied ? 'Copied the command (opening a terminal needs zsh)' : `Nothing copied (${done.reason})`)
+  }
+  const terminal = terminalOf({ cmux: await hostEnv($, 'CMUX_BUNDLED_CLI_PATH'), termProgram: await hostEnv($, 'TERM_PROGRAM') })
+  const ran = await $.process.run(launchArgv(terminal, code)).catch((err: Error) => ({ exitCode: 1, stderr: err.message }))
+  $.ui.toast(ran.exitCode === 0 ? `Opened in ${terminal.name} · press Enter to run` : `Could not open ${terminal.name}: ${ran.stderr.trim().split('\n')[0]}`)
+}
+
+// A link row's label sits over the rule's own `link`, three cells in, as a box's title sits over its border;
+// a shell fence's play button sits just after its language.
+function drawCode($: EngineInterface, e: any, b: Code, props: Record<string, unknown>) {
   const { Box, Button } = $.ui.resolve(e) as any
+  const body = (b.content as never) ?? paint($, e, b.code)
+  if (!b.link && !b.run) return <Box {...props}>{body}</Box>
   return (
     <Box {...props} flexDirection="column">
-      {paint($, e, b.code)}
-      <Box position="absolute" top={0} left={2}>
-        <Button key={`copy:${String(props.key)}`} plain onPress={(press: any) => copyBox($, b.link!, press.surface)}>
-          {lineText($, e, titleLabel(LINK_LABEL, 'comment'))}
-        </Button>
-      </Box>
+      {body}
+      {b.link ? (
+        <Box position="absolute" top={0} left={2}>
+          <Button key={`copy:${String(props.key)}`} plain onPress={(press: any) => copyBox($, b.link!, press.surface)}>
+            {lineText($, e, titleLabel(LINK_LABEL, 'comment'))}
+          </Button>
+        </Box>
+      ) : null}
+      {b.run ? (
+        <Box position="absolute" top={b.run.row} left={b.run.col}>
+          <Button key={`run:${String(props.key)}`} plain onPress={(press: any) => runInTerminal($, b.run!.code, press.surface)}>
+            {lineText($, e, [{ text: '▶', style: 'ok' }])}
+          </Button>
+        </Box>
+      ) : null}
     </Box>
   )
 }
@@ -790,7 +823,7 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
           flushPending()
           const heading = titled ? undefined : inline(section.title!).map(seg => ({ ...seg, style: seg.style ?? titleStyle }))
           titled = true
-          blocks.push({ code: codeLines(part, outer, heading), source: fenced(part) })
+          blocks.push({ code: codeLines(part, outer, heading), source: fenced(part), ...runOf(part, heading?.length ? 1 : 0) })
           continue
         }
         pending.push(...(pending.length ? [SPACER] : []), ...markdownPieces(part.text, inner, unitInner))
@@ -801,7 +834,7 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
     }
     for (const part of section.parts) {
       if ('lang' in part) {
-        blocks.push({ code: codeLines(part, outer), source: fenced(part) })
+        blocks.push({ code: codeLines(part, outer), source: fenced(part), ...runOf(part, 0) })
         continue
       }
       for (const paragraph of part.text.split(/\n\s*\n/)) {
@@ -855,12 +888,8 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
       </Box>
       <Box flexDirection="column">
         {blocks.map((b, i) =>
-          'code' in b && b.link ? (
-            drawLink($, e, b, { key: `block-${i}`, marginTop: i ? 1 : 0 })
-          ) : 'code' in b ? (
-            <Box key={`block-${i}`} marginTop={i ? 1 : 0}>
-              {(b.content as never) ?? paint($, e, b.code)}
-            </Box>
+          'code' in b ? (
+            drawCode($, e, b, { key: `block-${i}`, marginTop: i ? 1 : 0 })
           ) : (
             drawBordered($, e, b, outer, { key: `block-${i}`, marginTop: i ? 1 : 0 })
           ),
