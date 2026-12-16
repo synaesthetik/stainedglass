@@ -2,7 +2,7 @@
 
 Coloured panes for Claude Code replies, inline panels, and an inline progress overview. Right in the terminal.
 
-![A reply drawn by stainedglass: a blue root-cause box, a purple change box, an orange risk box, a fenced bash block and a magenta decision box](docs/reply.svg)
+![A reply drawn by stainedglass: a blue root-cause box, a purple change box, an orange risk box with a bash code box and its play button, and a magenta decision box](docs/reply.svg)
 
 **Replies.** The frame colour says what a chunk is:
 - findings: blue
