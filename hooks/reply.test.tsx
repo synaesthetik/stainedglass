@@ -460,10 +460,11 @@ test('code that opens a section has the section title on its own line above the 
   await ui.unmount()
 })
 
-test('a bare URL is drawn once, on its own row between link rules, with a pointer left in its sentence', async ($, on) => {
+test('a bare URL is drawn once, on its own row between link rules, and leaves its sentence', async ($, on) => {
   const ui = await mount($, on, 'Here it is: https://github.com/o/r/pull/5')
   const drawn = await texts(ui)
-  expect(drawn).toMatch(/^Here it is: \(link below\)$/m)
+  expect(drawn).toMatch(/^Here it is:$/m)
+  expect(drawn).not.toContain('link below')
   expect(drawn).not.toMatch(/it is: https/)
   expect(await borders(ui)).toEqual(['#b8a557'])
   const { open, close } = around(drawn.split('\n'), 'https://github.com/o/r/pull/5')
@@ -501,6 +502,7 @@ test('trailing punctuation is not part of the copied URL, and a repeated URL get
 test('a URL inside a titled section gets its row after that box, in the section colour', async ($, on) => {
   const ui = await mount($, on, '**Done**\nMerged https://x.io/pull/9 into main.')
   const drawn = await texts(ui)
+  expect(drawn).toMatch(/^Merged into main\.$/m)
   expect(around(drawn.split('\n'), 'https://x.io/pull/9').open).toBe('── link ' + '─'.repeat(88))
   expect(await seg(ui, /^─{96}$/)).toContainEqual(expect.objectContaining({ color: 'green' }))
   await ui.unmount()
@@ -525,6 +527,14 @@ test('a URL in a closing question gets its link row in the question colour', asy
 test('a URL inside inline code also gets a link row', async ($, on) => {
   const ui = await mount($, on, 'Open `https://x.io/docs` to read more.')
   expect(around((await texts(ui)).split('\n'), 'https://x.io/docs').open).toBe('── link ' + '─'.repeat(88))
+  await ui.unmount()
+})
+
+test('a reply that is only a URL draws no box, just the link row', async ($, on) => {
+  const ui = await mount($, on, 'https://x.io/pull/31')
+  expect(await borders(ui)).toEqual([])
+  expect(await ui.find({ type: 'Text', text: /^ ⊡ $/ })).toBeFalsy()
+  expect(around((await texts(ui)).split('\n'), 'https://x.io/pull/31').open).toBe('── link ' + '─'.repeat(88))
   await ui.unmount()
 })
 
@@ -680,6 +690,16 @@ test("a titled box's title is what copies, and it copies the markdown the box ca
   expect(await ui.find({ type: 'Text', text: /^ ⊡ $/ })).toBeFalsy()
   await $.ui.press({ plugin: 'stainedglass', key: 'copy:block-0' })
   expect(seen.copied).toEqual(['## Risk\nThe apply replaces **two** nodes.\n\nPlan it first.'])
+  await ui.unmount()
+})
+
+test("a link row's label copies its URL", async ($, on) => {
+  const seen = clipboard(on)
+  const ui = await mount($, on, 'PR #23 is open: https://github.com/o/r/pull/23')
+  expect(await ui.find({ type: 'Text', text: /^ link $/ })).toBeTruthy()
+  await $.ui.press({ plugin: 'stainedglass', key: 'copy:block-1' })
+  expect(seen.copied).toEqual(['https://github.com/o/r/pull/23'])
+  expect(seen.toasts).toEqual(['Copied 1 line'])
   await ui.unmount()
 })
 
