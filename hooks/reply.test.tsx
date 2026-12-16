@@ -722,7 +722,7 @@ test('the play button opens a new terminal with the command on its prompt, not r
   const ran = host(on)
   const ui = await mount($, on, '```bash\nkubectl get pods\n```')
   await $.ui.press({ plugin: 'stainedglass', key: 'run:block-0' })
-  expect(ran).toEqual([['/A/cmux', 'new-split', 'right', '--command', " print -z -- 'kubectl get pods'; clear"]])
+  expect(ran).toEqual([['/A/cmux', 'new-split', 'down', '--focus', 'true', '--command', " print -z -- 'kubectl get pods'; clear"]])
   expect(seen.toasts).toEqual(['Opened in cmux · press Enter to run'])
   await ui.unmount()
 })

@@ -11,7 +11,7 @@ test('the terminal is cmux inside cmux, iTerm2 inside iTerm2, and Terminal other
 const PRELOAD = ` print -z -- 'echo '\\''hi'\\'' "x"'; clear`
 
 const ARGV: [string, ReturnType<typeof terminalOf>, string[]][] = [
-  ['cmux opens a split whose shell loads the command onto its prompt', { name: 'cmux', bin: '/A/cmux' }, ['/A/cmux', 'new-split', 'right', '--command', PRELOAD]],
+  ['cmux opens a split whose shell loads the command onto its prompt', { name: 'cmux', bin: '/A/cmux' }, ['/A/cmux', 'new-split', 'down', '--focus', 'true', '--command', PRELOAD]],
   [
     'iTerm2 opens a window and types the loading line into it',
     { name: 'iTerm2', bin: 'osascript' },

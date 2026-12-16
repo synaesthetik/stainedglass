@@ -18,7 +18,7 @@ const preload = (code: string) => ` print -z -- ${shellQuote(code.replace(/\n+$/
 
 export function launchArgv(terminal: Terminal, code: string): string[] {
   const line = preload(code)
-  if (terminal.name === 'cmux') return [terminal.bin, 'new-split', 'right', '--command', line]
+  if (terminal.name === 'cmux') return [terminal.bin, 'new-split', 'down', '--focus', 'true', '--command', line]
   if (terminal.name === 'iTerm2')
     return ['osascript', '-e', 'tell application "iTerm2"', '-e', 'activate', '-e', 'create window with default profile', '-e', `tell current session of current window to write text ${appleQuote(line)}`, '-e', 'end tell']
   return ['osascript', '-e', 'tell application "Terminal"', '-e', 'activate', '-e', `do script ${appleQuote(line)}`, '-e', 'end tell']
