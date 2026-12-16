@@ -18,7 +18,7 @@ Inline code is blue, file paths are blue, numbers are pink, and bold lead-ins ar
 
 A click on a box's title copies the box: its markdown goes on the clipboard as written, heading and all, without the border. An untitled box shows a dim `⧉` where its title would be, and a Bash `Output` box copies all of its output, not only the lines it shows. Clicks need the fullscreen renderer.
 
-![A reply with a dim copy label on an untitled box, a blue Root cause title, and a decision box titled with its question](docs/copy.svg)
+![A reply with a dim ⧉ copy mark on an untitled box, a blue Root cause title, and a decision box titled with its question](docs/copy.svg)
 
 ![A show panel: banner, step strip, a regions table with segmented state bars, CPU gauges and a totals row, a timeline with stacked labels, and a still-open list](docs/show.svg)
 
