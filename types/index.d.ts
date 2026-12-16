@@ -56,6 +56,7 @@ declare module 'claude-code' {
       prose: boolean
       anchorOf: Record<string, string>
       colours: Record<string, string>
+      draft: Record<string, string>
       switches: { anchors: boolean; highlight: boolean }
     }
   }

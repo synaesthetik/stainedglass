@@ -15,6 +15,7 @@ const host = (on: any, store = new Map<string, unknown>()) => {
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('ui.focus', () => ({}))
   on('ui.key', () => ({}))
+  on('ui.close', () => ({ value: undefined }))
   on('ui.render', ($: any, e: any) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine</Text>
@@ -42,18 +43,22 @@ test('/stainedglass-configure opens a focused pane with a colour picker for each
   await ui.unmount()
 })
 
-test('a colour picked in the pane redraws replies in it and is kept for later sessions; reset puts the defaults back', async ($, on) => {
+test('a colour picked in the pane is kept at once, and replies on screen take it once, when the pane closes; reset puts the defaults back', async ($, on) => {
   const { store } = host(on)
   await start($)
   const reply = await $.ui.mount(at('AssistantMessage', { text: FINDING, isFirstOfReply: true }))
   expect(await borders(reply)).toContain('blueBright')
   const ui = await pane($)
   await ui.select({ key: 'colour:find', value: 'magenta' })
-  expect(await borders(reply)).toContain('magenta')
   expect(store.get('colours')).toEqual({ find: 'magenta' })
-  await ui.press({ key: 'reset' })
+  // Redrawing the whole transcript on every step clears the terminal, so the transcript waits for the close.
   expect(await borders(reply)).toContain('blueBright')
+  await ui.press({ key: 'done' })
+  expect(await borders(reply)).toContain('magenta')
+  await ui.press({ key: 'reset' })
   expect(store.get('colours')).toEqual({})
+  await ui.press({ key: 'done' })
+  expect(await borders(reply)).toContain('blueBright')
   await ui.unmount()
   await reply.unmount()
 })

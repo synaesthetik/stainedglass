@@ -952,6 +952,7 @@ export const register: Register = (on, options) => {
     await update($, raisesProse, () => false)
     const kept = ((await $.store.get('colours')) ?? {}) as Record<string, string>
     await update($, colours, () => kept)
+    await update($, draft, () => kept)
     const highlight = (await $.store.get('highlight').catch(() => undefined)) !== false
     await update($, switches, () => ({ anchors: anchorsOn, highlight }))
     await $.command.register({ name: 'stainedglass-configure', description: "Choose stainedglass's colours and switch its features on or off", immediate: true }).catch(() => undefined)
@@ -1048,24 +1049,35 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // The key is taken at once and the work runs after: a key hook that holds past 50 ms lets the key go on.
   on('ui.key', { requestId: CONFIGURE }, async ($, e, next) => {
     const did = arrow(focused, e.key)
     if (!did) return next(e)
-    if ('focus' in did) {
-      await $.ui.focus({ requestId: CONFIGURE, key: did.focus })
-      return {}
-    }
-    const role = ROLES.find(r => `colour:${r.style}` === focused)
-    if (role) await pickColour($, role.style, stepColour(role, ((await read($, colours)) ?? {})[role.style] ?? defaultOf(role), did.step))
-    else if (focused === 'anchors' || focused === 'highlight') await flip($, focused, !((await read($, switches)) ?? { anchors: anchorsOn, highlight: true })[focused])
+    const row = focused
+    void (async () => {
+      if ('focus' in did) return $.ui.focus({ requestId: CONFIGURE, key: did.focus })
+      const role = ROLES.find(r => `colour:${r.style}` === row)
+      if (role) return pickColour($, role.style, stepColour(role, ((await read($, draft)) ?? {})[role.style] ?? defaultOf(role), did.step))
+      if (row === 'anchors' || row === 'highlight') return flip($, row, !((await read($, switches)) ?? { anchors: anchorsOn, highlight: true })[row])
+    })().catch(() => undefined)
     return {}
+  })
+
+  // Replies on screen take the picks once, as the pane closes.
+  on('ui.close', async ($, e, next) => {
+    const closed = await next(e)
+    if (e.id === CONFIGURE) await applyPicks($)
+    return closed
   })
 
   on('ui.render', { component: 'Pane', requestId: CONFIGURE }, ($, e) => drawConfigure($, e))
 }
 
-// Colours picked in /stainedglass-configure. A drawing reads them first, so a new pick redraws it.
+// Colours picked in /stainedglass-configure. Every drawing reads `colours` first, so a write repaints the whole
+// transcript, which in the terminal clears the screen: picks go to `draft`, which only the pane reads, and reach
+// `colours` once, when the pane closes.
 const colours = atom({ plugin: 'stainedglass', key: 'colours' } as const, {} as Record<string, string>)
+const draft = atom({ plugin: 'stainedglass', key: 'draft' } as const, {} as Record<string, string>)
 async function tint($: any) {
   applyColours((await read($, colours)) ?? {})
 }
@@ -1080,11 +1092,15 @@ async function flip($: any, name: 'anchors' | 'highlight', on: boolean) {
   else await $.store.set('highlight', on)
   await update($, switches, s => ({ ...(s ?? { anchors: anchorsOn, highlight: true }), [name]: on }))
 }
+async function applyPicks($: any) {
+  const picked = (await read($, draft)) ?? {}
+  await update($, colours, () => picked)
+}
 const ON_OFF = [{ value: 'on' }, { value: 'off' }]
 
 async function pickColour($: any, style: string, value: string) {
   const role = ROLES.find(r => r.style === style)!
-  const next = await update($, colours, c => {
+  const next = await update($, draft, c => {
     const { [style]: _, ...rest } = c ?? {}
     return value === defaultOf(role) ? rest : { ...rest, [style]: value }
   })
@@ -1093,7 +1109,7 @@ async function pickColour($: any, style: string, value: string) {
 
 async function drawConfigure($: any, e: any) {
   const { Box, Text, Select, Button } = $.ui.resolve(e)
-  const picked = (await read($, colours)) ?? {}
+  const picked = (await read($, draft)) ?? {}
   applyColours(picked)
   const { anchors: anchorsOn, highlight: highlightOn } = (await read($, switches)) ?? { anchors: false, highlight: true }
   const sample = (r: Role) =>
@@ -1130,8 +1146,8 @@ async function drawConfigure($: any, e: any) {
       </Box>
       <Text {...TEXT_PROPS.info}>↑↓ move · ←→ change · enter lists the choices · esc closes</Text>
       <Box flexDirection="row" gap={2}>
-        <Button key="reset" label="Reset colours" onPress={async () => { await update($, colours, () => ({})); await $.store.set('colours', {}) }} />
-        <Button key="done" label="Done" onPress={() => $.ui.close({ id: CONFIGURE })} />
+        <Button key="reset" label="Reset colours" onPress={async () => { await update($, draft, () => ({})); await $.store.set('colours', {}) }} />
+        <Button key="done" label="Done" onPress={async () => { await applyPicks($); await $.ui.close({ id: CONFIGURE }) }} />
       </Box>
     </Box>
   )
