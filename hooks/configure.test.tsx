@@ -13,6 +13,8 @@ const host = (on: any, store = new Map<string, unknown>()) => {
   on('ui.open', (_: any, e: any) => (opened.push(e), { value: { isPlaced: true } }))
   on('config.set', (_: any, e: any) => (configured.push([e.key, e.value]), { value: e.value }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('ui.focus', () => ({}))
+  on('ui.key', () => ({}))
   on('ui.render', ($: any, e: any) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine</Text>
@@ -85,5 +87,13 @@ test('the highlight switch, turned off, drops the highlight guidance from the pr
   await ui.select({ key: 'highlight', value: 'off' })
   expect(store.get('highlight')).toBe(false)
   expect(await compose()).toEqual(['stainedglass:copy'])
+  await ui.unmount()
+})
+
+test('the pane shows how its keys work', async ($, on) => {
+  host(on)
+  await start($)
+  const ui = await pane($)
+  expect(await ui.find({ type: 'Text', text: /↑↓ move/ })).toBeTruthy()
   await ui.unmount()
 })

@@ -54,4 +54,22 @@ export function applyColours(picked: Colours) {
   for (const r of ROLES) TEXT_PROPS[r.style] = { ...DEFAULTS[r.style], ...(picked[r.style] ? { [r.part]: picked[r.style] } : {}) }
 }
 
-export const choicesFor = (r: Role, current: string) => [...new Set([defaultOf(r), current, ...PALETTE])]
+export const choicesFor = (r: Role, current: string) => [...new Set([defaultOf(r), ...PALETTE, current])]
+
+// The colour a step left (-1) or right (+1) from the current one lands on, wrapping at the ends.
+export function stepColour(r: Role, current: string, by: number) {
+  const list = choicesFor(r, current)
+  return list[(list.indexOf(current) + by + list.length) % list.length]!
+}
+
+// The configure pane's rows, top to bottom, by element key.
+export const STOPS = [...ROLES.map(r => `colour:${r.style}`), 'anchors', 'highlight', 'reset', 'done']
+const STEPPED = new Set(STOPS.filter(k => k !== 'reset' && k !== 'done'))
+
+// What an arrow key does in the pane: move the focus to another row, or step the focused row's value.
+export function arrow(focused: string | undefined, key: string): { focus: string } | { step: number } | null {
+  const at = focused ? STOPS.indexOf(focused) : -1
+  if (key === 'up' || key === 'down') return { focus: STOPS[at < 0 ? 0 : Math.min(STOPS.length - 1, Math.max(0, at + (key === 'down' ? 1 : -1)))]! }
+  if ((key === 'left' || key === 'right') && focused && STEPPED.has(focused)) return { step: key === 'right' ? 1 : -1 }
+  return null
+}

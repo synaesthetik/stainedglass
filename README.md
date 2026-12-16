@@ -48,7 +48,7 @@ In a test on this repo, four fresh sessions answered questions about earlier wor
 
 **Tool rows** collapse to one line. Edits show their hunks on diff bands. Bash commands are highlighted as shell, and a heredoc body is highlighted in the language that reads it. Test runs get a pass/fail verdict bar.
 
-**`/stainedglass-configure`** opens a pane for choosing the colours: each frame (findings, changes, risks, danger, plans, done, questions, other), inline code, paths, numbers, lead-ins, links, bullets, the highlighter and the reply chip. Each row shows a sample, and a pick redraws the replies on screen and is kept for later sessions; *Reset colours* puts the defaults back. The same pane switches anchors on or off, and the highlight guidance Claude is given.
+**`/stainedglass-configure`** opens a pane for choosing the colours: each frame (findings, changes, risks, danger, plans, done, questions, other), inline code, paths, numbers, lead-ins, links, bullets, the highlighter and the reply chip. Each row shows a sample, and a pick redraws the replies on screen and is kept for later sessions; *Reset colours* puts the defaults back. ↑↓ move between rows, ←→ step the focused row through its colours, and Enter lists them all. The same pane switches anchors on or off, and the highlight guidance Claude is given.
 
 Colours come from your terminal's theme. Shading (highlights, reply chips, heat cells, callouts) sets its own text colour as well, so it reads in light and dark.
 
