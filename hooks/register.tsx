@@ -507,14 +507,6 @@ function rule(label: Line, outer: number, tone: Style): Line {
   return [{ text: '── ', style: tone }, ...label, { text: ' ' + '─'.repeat(Math.max(0, outer - used)), style: tone }]
 }
 
-const fence = (label: Line = []): Line => [{ text: '```', style: 'fence' }, ...label]
-
-const codeLines = (part: { lang: string; code: string }, outer: number, title?: Line): Line[] => [
-  ...(title?.length ? [title] : []),
-  fence(part.lang ? [{ text: part.lang, style: 'comment' }] : []),
-  ...band(highlight(part.lang, part.code).flatMap(l => wrap(l, outer)), outer),
-  fence(),
-]
 
 const LINK_LABEL: Line = [{ text: 'link', style: 'comment' }]
 
@@ -620,7 +612,8 @@ const isQuestion = (paragraph: string) => {
 }
 
 // `copy` is what a press on the box's title puts on the clipboard, where the body's pieces do not say it.
-type Bordered = { body: Line[]; border: Style; title: Line; pieces?: Piece[]; content?: unknown; shade?: string; copy?: string }
+// `run` is a shell block's code, for its play button; `isCode` raises it to mods with the `code` tone.
+type Bordered = { body: Line[]; border: Style; title: Line; pieces?: Piece[]; content?: unknown; shade?: string; copy?: string; run?: string; isCode?: boolean }
 
 // A callout's tint, dark enough that its text is drawn bright on it in a light theme as in a dark one.
 const SHADE: Partial<Record<Style, string>> = { bad: '#3a1f24', risk: '#3a2e1a' }
@@ -656,14 +649,21 @@ const UNIT_ROOM = 4
 const whole = (source: string, lines: Line[]): Piece => ({ source, lines, units: [{ source, lines }] })
 
 // An unboxed fenced block keeps its markdown, so it is raised as one unit.
-// A link row sets `link`: its label is a button that copies the URL. A shell fence sets `run`: a play button
-// at `row`, `col` of the block opens a terminal with `code` on its prompt.
-type Code = { code: Line[]; source?: string; content?: unknown; link?: string; run?: { code: string; row: number; col: number } }
-
-// The play button sits one cell after the fence's language, on the fence's row.
-const runOf = (part: { lang: string; code: string }, row: number) =>
-  SHELL_LANGS.has(part.lang) ? { run: { code: part.code, row, col: 3 + part.lang.length + 1 } } : {}
+// A link row: its label is a button that copies the URL.
+type Code = { code: Line[]; content?: unknown; link: string }
 const fenced = (part: { lang: string; code: string }) => '```' + part.lang + '\n' + part.code + '\n```'
+
+// A fenced block is a box like the prose around it, titled with its language (or `title`, the section's, when it
+// opens one). Its title copies the code alone, without the fences; a shell block also gets a play button.
+function codeBox(part: { lang: string; code: string }, inner: number, border: Style, title?: Line): Bordered {
+  const lines = band(highlight(part.lang, part.code).flatMap(l => wrap(l, inner)), inner)
+  return {
+    ...prose([whole(fenced(part), lines)], inner, border, title ?? titleLabel(part.lang, 'comment')),
+    copy: part.code,
+    isCode: true,
+    ...(SHELL_LANGS.has(part.lang) ? { run: part.code } : {}),
+  }
+}
 
 // Each frame of a reply, and each fenced block, is raised as stainedglass's `prose` component: the body as
 // drawn here, and the same body as units, each sentence, list item sentence, table row, option and fenced
@@ -674,22 +674,19 @@ async function placeProse($: EngineInterface, e: any, blocks: (Bordered | Code)[
   const fit = (lines: Line[]) => paint($, e, lines.flatMap(line => wrap(line, inner)))
   let n = 0
   for (const b of blocks) {
-    if ('code' in b ? !b.source : !b.pieces) continue
+    if ('code' in b || !b.pieces) continue
     const id = String(n++)
-    const props =
-      'code' in b
-        ? { id, source: b.source!, tone: 'code', drawn: paint($, e, b.code), units: [{ id: `${id}.0`, source: b.source!, drawn: paint($, e, b.code) }] }
-        : {
-            id,
-            source: b.pieces!.map(piece => piece.source).join('\n'),
-            tone: b.border,
-            drawn: paint($, e, b.body),
-            units: b.pieces!.flatMap((piece, p) =>
-              piece.source
-                ? piece.units.map((u, k) => ({ id: `${id}.${p}.${k}`, source: u.source, drawn: fit(u.lines) }))
-                : [{ id: `${id}.${p}`, source: '', drawn: fit(piece.lines) }],
-            ),
-          }
+    const props = {
+      id,
+      source: b.pieces.map(piece => piece.source).join('\n'),
+      tone: b.isCode ? 'code' : b.border,
+      drawn: paint($, e, b.body),
+      units: b.pieces.flatMap((piece, p) =>
+        piece.source
+          ? piece.units.map((u, k) => ({ id: `${id}.${p}.${k}`, source: u.source, drawn: fit(u.lines) }))
+          : [{ id: `${id}.${p}`, source: '', drawn: fit(piece.lines) }],
+      ),
+    }
     try {
       b.content = await $.ui.render({ plugin: 'stainedglass', component: 'prose', props } as never)
     } catch {}
@@ -726,11 +723,17 @@ function drawBordered($: EngineInterface, e: any, b: Bordered, outer: number, pr
     </Button>
   )
   const title = !copies ? paint($, e, [b.title]) : button(b.title.length ? b.title : COPY_LABEL)
+  const play = b.run ? (
+    <Button key={`run:${String(props.key ?? 'box')}`} plain onPress={(press: any) => runInTerminal($, b.run!, press.surface)}>
+      {lineText($, e, [{ text: '▶ ', style: 'ok' }])}
+    </Button>
+  ) : null
   return (
     <Box {...props} flexDirection="column">
       {box({})}
-      <Box position="absolute" top={0} left={1}>
+      <Box position="absolute" top={0} left={1} flexDirection="row">
         {title}
+        {play}
       </Box>
     </Box>
   )
@@ -751,29 +754,17 @@ async function runInTerminal($: EngineInterface, code: string, surface: any) {
   $.ui.toast(ran.exitCode === 0 ? `Opened in ${terminal.name} · press Enter to run` : `Could not open ${terminal.name}: ${ran.stderr.trim().split('\n')[0]}`)
 }
 
-// A link row's label sits over the rule's own `link`, three cells in, as a box's title sits over its border;
-// a shell fence's play button sits just after its language.
-function drawCode($: EngineInterface, e: any, b: Code, props: Record<string, unknown>) {
+// A link row's label sits over the rule's own `link`, three cells in, as a box's title sits over its border.
+function drawLink($: EngineInterface, e: any, b: Code, props: Record<string, unknown>) {
   const { Box, Button } = $.ui.resolve(e) as any
-  const body = (b.content as never) ?? paint($, e, b.code)
-  if (!b.link && !b.run) return <Box {...props}>{body}</Box>
   return (
     <Box {...props} flexDirection="column">
-      {body}
-      {b.link ? (
-        <Box position="absolute" top={0} left={2}>
-          <Button key={`copy:${String(props.key)}`} plain onPress={(press: any) => copyBox($, b.link!, press.surface)}>
-            {lineText($, e, titleLabel(LINK_LABEL, 'comment'))}
-          </Button>
-        </Box>
-      ) : null}
-      {b.run ? (
-        <Box position="absolute" top={b.run.row} left={b.run.col}>
-          <Button key={`run:${String(props.key)}`} plain onPress={(press: any) => runInTerminal($, b.run!.code, press.surface)}>
-            {lineText($, e, [{ text: '▶', style: 'ok' }])}
-          </Button>
-        </Box>
-      ) : null}
+      {paint($, e, b.code)}
+      <Box position="absolute" top={0} left={2}>
+        <Button key={`copy:${String(props.key)}`} plain onPress={(press: any) => copyBox($, b.link, press.surface)}>
+          {lineText($, e, titleLabel(LINK_LABEL, 'comment'))}
+        </Button>
+      </Box>
     </Box>
   )
 }
@@ -821,9 +812,9 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
       for (const part of section.parts) {
         if ('lang' in part) {
           flushPending()
-          const heading = titled ? undefined : inline(section.title!).map(seg => ({ ...seg, style: seg.style ?? titleStyle }))
+          const heading = titled ? undefined : titleLabel(inline(section.title!), titleStyle)
           titled = true
-          blocks.push({ code: codeLines(part, outer, heading), source: fenced(part), ...runOf(part, heading?.length ? 1 : 0) })
+          blocks.push(codeBox(part, inner, section.tone === 'border' ? 'fence' : tone, heading))
           continue
         }
         pending.push(...(pending.length ? [SPACER] : []), ...markdownPieces(part.text, inner, unitInner))
@@ -834,7 +825,7 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
     }
     for (const part of section.parts) {
       if ('lang' in part) {
-        blocks.push({ code: codeLines(part, outer), source: fenced(part), ...runOf(part, 0) })
+        blocks.push(codeBox(part, inner, 'fence'))
         continue
       }
       for (const paragraph of part.text.split(/\n\s*\n/)) {
@@ -889,7 +880,7 @@ const drawAssistantMessage = async ($: any, e: any, next: any) => {
       <Box flexDirection="column">
         {blocks.map((b, i) =>
           'code' in b ? (
-            drawCode($, e, b, { key: `block-${i}`, marginTop: i ? 1 : 0 })
+            drawLink($, e, b, { key: `block-${i}`, marginTop: i ? 1 : 0 })
           ) : (
             drawBordered($, e, b, outer, { key: `block-${i}`, marginTop: i ? 1 : 0 })
           ),
@@ -1013,7 +1004,7 @@ const HIGHLIGHT = {
 const COPY = {
   id: 'stainedglass:copy',
   scope: 'session' as const,
-  text: 'Text the user will copy or send on (a draft message, an email, a PR or commit description) goes in a ```text fence, which stainedglass draws unframed so it copies cleanly; never in a > quote, which draws as a red Important callout. Keep > for warnings the user must not miss.',
+  text: 'Text the user will copy or send on (a draft message, an email, a PR or commit description) goes in a ```text fence, which stainedglass draws as a box whose title copies the text alone; never in a > quote, which draws as a red Important callout. Keep > for warnings the user must not miss.',
 }
 
 export const register: Register = (on, options) => {
