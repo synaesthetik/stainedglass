@@ -177,13 +177,14 @@ test('each bare paragraph draws in its own native single-border box at the full 
   await ui.unmount()
 })
 
-test('a fenced block indented under a plain item breaks out of the list box, unboxed', async ($, on) => {
+test('a fenced block indented under a plain item breaks out of the list box into a code box', async ($, on) => {
   const ui = await mount($, on, 'Then:\n\n1. Add the file:\n   ```json\n   { "name": "x" }\n   ```\n2. Restart')
   const drawn = await texts(ui)
   expect(await titled(ui, '1')).toBeFalsy()
-  expect(around(drawn.split('\n'), '{ "name": "x" }')).toEqual({ open: '```json', close: '```' })
+  expect(await titled(ui, 'json')).toBeTruthy()
   expect(drawn).toMatch(/^\{ "name": "x" \}$/m)
-  expect(await borders(ui)).toEqual(['#b8a557', '#b8a557'])
+  expect(drawn).not.toContain('```')
+  expect(await borders(ui)).toEqual(['#b8a557', '#3d7a3d', '#b8a557'])
   await ui.unmount()
 })
 
@@ -215,30 +216,31 @@ The old pane closes itself.`
 test('labelled chunks, headers and quotes draw as boxes titled in their top border, coloured by tone', async ($, on) => {
   const ui = await mount($, on, SECTIONED)
   const drawn = await texts(ui)
-  expect(await seg(ui, /^What changed$/)).toContainEqual(expect.objectContaining({ color: '#c678dd' }))
+  expect(await titled(ui, 'What changed')).toEqual(expect.objectContaining({ color: '#c678dd' }))
   expect(await titled(ui, 'Not verified live')).toEqual(expect.objectContaining({ color: '#e5a04b' }))
   expect(await titled(ui, 'Important')).toEqual(expect.objectContaining({ color: 'red' }))
   expect(await titled(ui, 'Cleanup')).toBeTruthy()
   const overlays = (await ui.findAll({ type: 'Box' })).filter((b: any) => b.props.position === 'absolute')
-  expect(overlays.map((b: any) => [b.props.top, b.props.left])).toEqual([[0, 1], [0, 1], [0, 1], [0, 1]])
-  expect(await borders(ui)).toEqual(['#b8a557', '#e5a04b', 'red', '#b8a557'])
+  expect(overlays.map((b: any) => [b.props.top, b.props.left])).toEqual([[0, 1], [0, 1], [0, 1], [0, 1], [0, 1]])
+  expect(await borders(ui)).toEqual(['#b8a557', '#c678dd', '#e5a04b', 'red', '#b8a557'])
   expect(drawn).toMatch(/^The verdict line needs a real test run\.$/m)
   expect(drawn).not.toMatch(/[┌│└]/)
   expect(drawn).not.toContain('---')
   expect(drawn).not.toContain('**')
   const added = (await ui.findAll({ type: 'Text', text: /^\+ a gauge on the strip +$/ })).find((t: any) => t.props?.backgroundColor)
   expect(added?.props).toEqual(expect.objectContaining({ backgroundColor: '#1f6b35', color: 'whiteBright' }))
-  expect([...added.text].length).toBe(96)
+  expect([...added.text].length).toBe(92)
   await ui.unmount()
 })
 
-test('a fenced block draws unboxed and highlighted, so it copies cleanly', async ($, on) => {
+test('a fenced block draws highlighted in a dark green box titled with its language, without fences', async ($, on) => {
   const ui = await mount($, on, 'Run this:\n\n```bash\ngit status --short\n```\n\nThen check.')
   const drawn = await texts(ui)
   expect(drawn).toContain('Run this:')
-  expect(await borders(ui)).toEqual(['#b8a557', '#b8a557'])
+  expect(await borders(ui)).toEqual(['#b8a557', '#3d7a3d', '#b8a557'])
   expect(drawn).toMatch(/^git status --short$/m)
-  expect(await titled(ui, 'bash')).toBeFalsy()
+  expect(drawn).not.toContain('```')
+  expect(await titled(ui, 'bash')).toEqual(expect.objectContaining({ color: 'blackBright' }))
   expect(drawn).toContain('Then check.')
   expect(await seg(ui, /^--short$/)).toContainEqual(expect.objectContaining({ color: 'cyanBright' }))
   expect(await seg(ui, /^git$/)).toContainEqual(expect.objectContaining({ color: 'whiteBright', bold: true }))
@@ -334,12 +336,11 @@ test('a yes/no question after a list of findings is its own box; the findings ar
   await ui.unmount()
 })
 
-test('a line that is only inline code draws unboxed between fences, so it copies cleanly', async ($, on) => {
+test('a line that is only inline code draws in an untitled code box, marked copyable', async ($, on) => {
   const ui = await mount($, on, 'Run this to see them:\n\n`! kubectl get ns`\n\nThen tell me what you find.')
-  const { open, close } = around((await texts(ui)).split('\n'), '! kubectl get ns')
-  expect(open).toBe('```')
-  expect(close).toBe('```')
-  expect(await borders(ui)).toEqual(['#b8a557', '#b8a557'])
+  expect(await texts(ui)).toMatch(/^! kubectl get ns$/m)
+  expect(await borders(ui)).toEqual(['#b8a557', '#3d7a3d', '#b8a557'])
+  expect((await ui.findAll({ type: 'Text', text: /^ ⊡ $/ })).length).toBe(3)
   await ui.unmount()
 })
 
@@ -403,18 +404,19 @@ test('a single bold option is the recommended one', async ($, on) => {
   await ui.unmount()
 })
 
-test('code inside a section breaks the box: titled box, unboxed code, then the rest in the same colour', async ($, on) => {
+test('code inside a section breaks the box: titled box, a code box, then the rest, all in the section colour', async ($, on) => {
   const ui = await mount($, on, '**Steps**\nRun this:\n```bash\nls -la\n```\nThen check the output.')
   const drawn = await texts(ui)
   expect(await titled(ui, 'Steps')).toBeTruthy()
-  expect(await borders(ui)).toEqual(['cyan', 'cyan'])
+  expect(await titled(ui, 'bash')).toBeTruthy()
+  expect(await borders(ui)).toEqual(['cyan', 'cyan', 'cyan'])
   expect(drawn).toMatch(/^ls -la$/m)
   expect(drawn).toMatch(/^Then check the output\.$/m)
   await ui.unmount()
 })
 
-test('a code line uses the full reply width before it wraps', async ($, on) => {
-  const command = 'echo ' + 'x'.repeat(89)
+test('a code line uses the full width inside its box before it wraps', async ($, on) => {
+  const command = 'echo ' + 'x'.repeat(87)
   const ui = await mount($, on, 'Run:\n\n```bash\n' + command + '\n```')
   expect((await ui.findAll({ type: 'Text' })).some((t: any) => t.text === command)).toBe(true)
   await ui.unmount()
@@ -429,34 +431,26 @@ const around = (lines: string[], code: string) => {
   return { open: rows(at - 1, -1), close: rows(at + 1, 1) }
 }
 
-test('a code block sits between dark green markdown fences, the opening one naming its language, so a copy pastes as markdown', async ($, on) => {
-  const ui = await mount($, on, 'Run this:\n\n```bash\ngit status --short\n```\n\nThen check.')
-  const drawn = await texts(ui)
-  const { open, close } = around(drawn.split('\n'), 'git status --short')
-  expect(open).toBe('```bash')
-  expect(close).toBe('```')
-  expect(drawn).not.toMatch(/─{4}/)
-  expect(await seg(ui, /^bash$/)).toContainEqual(expect.objectContaining({ color: 'blackBright' }))
-  expect((await seg(ui, /^```$/))[0]).toEqual(expect.objectContaining({ color: '#3d7a3d' }))
+test("a code box's title copies just the code, without fences", async ($, on) => {
+  const seen = clipboard(on)
+  const ui = await mount($, on, 'Run this:\n\n```bash\ngit status --short\ngit log -1\n```\n\nThen check.')
+  await $.ui.press({ plugin: 'stainedglass', key: 'copy:block-1' })
+  expect(seen.copied).toEqual(['git status --short\ngit log -1'])
   await ui.unmount()
 })
 
-test('an unlabelled fence gets a bare opening fence', async ($, on) => {
+test('an unlabelled fence draws in an untitled code box', async ($, on) => {
   const ui = await mount($, on, 'Run:\n\n```\nmake\n```')
-  const { open, close } = around((await texts(ui)).split('\n'), 'make')
-  expect(open).toBe('```')
-  expect(close).toBe('```')
+  expect(await texts(ui)).toMatch(/^make$/m)
+  expect(await borders(ui)).toEqual(['#b8a557', '#3d7a3d'])
   await ui.unmount()
 })
 
-test('code that opens a section has the section title on its own line above the fence, in the section colour', async ($, on) => {
+test('code that opens a section is a code box titled with the section title, in the section colour', async ($, on) => {
   const ui = await mount($, on, '**Steps**\n```bash\nls -la\n```\nThen check the output.')
-  const lines = (await texts(ui)).split('\n')
-  const { open, close } = around(lines, 'ls -la')
-  expect(open).toBe('```bash')
-  expect(close).toBe('```')
-  expect(lines[lines.indexOf('```bash') - 1]).toBe('Steps')
-  expect(await seg(ui, /^Steps$/)).toContainEqual(expect.objectContaining({ color: 'cyan' }))
+  expect(await titled(ui, 'Steps')).toEqual(expect.objectContaining({ color: 'cyan' }))
+  expect(await titled(ui, 'bash')).toBeFalsy()
+  expect(await borders(ui)).toEqual(['cyan', 'cyan'])
   await ui.unmount()
 })
 
@@ -648,7 +642,7 @@ test('a draft quoted after a colon draws as a plain text block to copy, with no 
   const ui = await mount($, on, 'Draft for the team:\n\n> Quick update: the cache is up.\n> Expect 5 minutes of downtime.\n\nWant me to send it?')
   expect(await titled(ui, 'Important')).toBeUndefined()
   expect(await borders(ui)).not.toContain('red')
-  expect(await texts(ui)).toMatch(/^```text$/m)
+  expect(await titled(ui, 'text')).toBeTruthy()
   expect(await texts(ui)).toMatch(/Quick update: the cache is up\./)
   await ui.unmount()
 })
@@ -700,6 +694,47 @@ test("a link row's label copies its URL", async ($, on) => {
   await $.ui.press({ plugin: 'stainedglass', key: 'copy:block-1' })
   expect(seen.copied).toEqual(['https://github.com/o/r/pull/23'])
   expect(seen.toasts).toEqual(['Copied 1 line'])
+  await ui.unmount()
+})
+
+// A host inside cmux with a zsh login shell; `ran` gets each argv the mod runs.
+const host = (on: any, env: Record<string, string> = { CMUX_BUNDLED_CLI_PATH: '/A/cmux', SHELL: '/bin/zsh' }) => {
+  const ran: string[][] = []
+  on('process.run', (_: any, e: any) => {
+    if (e.argv[0] === 'printenv') return { value: { exitCode: env[e.argv[1]] ? 0 : 1, stdout: env[e.argv[1]] ? `${env[e.argv[1]]}\n` : '', stderr: '' } }
+    ran.push(e.argv)
+    return { value: { exitCode: 0, stdout: '', stderr: '' } }
+  })
+  return ran
+}
+
+test('a shell code box gets a play button at the right end of its top border; other code boxes do not', async ($, on) => {
+  const ui = await mount($, on, 'Run:\n\n```bash\nls -la\n```\n\nDraft:\n\n```text\nhello\n```\n\n```ts\nconst a = 1\n```')
+  expect((await ui.findAll({ type: 'Text', text: /^ ▶ $/ })).length).toBe(1)
+  // The play button sits at the far end of the top border, away from the title that copies.
+  const overlays = (await ui.findAll({ type: 'Box' })).filter((b: any) => b.props.position === 'absolute')
+  expect(overlays.map((b: any) => b.props.left)).toContain(92)
+  await ui.unmount()
+})
+
+test('the play button opens a new terminal with the command on its prompt, not run', async ($, on) => {
+  const seen = clipboard(on)
+  const ran = host(on)
+  const ui = await mount($, on, '```bash\nkubectl get pods\n```')
+  await $.ui.press({ plugin: 'stainedglass', key: 'run:block-0' })
+  expect(ran).toEqual([['/A/cmux', 'new-split', 'down', '--focus', 'true', '--command', " print -z -- 'kubectl get pods'; clear"]])
+  expect(seen.toasts).toEqual(['Opened in cmux · press Enter to run'])
+  await ui.unmount()
+})
+
+test('without zsh the play button copies the command instead', async ($, on) => {
+  const seen = clipboard(on)
+  const ran = host(on, { SHELL: '/bin/bash' })
+  const ui = await mount($, on, '```sh\nmake test\n```')
+  await $.ui.press({ plugin: 'stainedglass', key: 'run:block-0' })
+  expect(ran).toEqual([])
+  expect(seen.copied).toEqual(['make test'])
+  expect(seen.toasts).toEqual(['Copied the command (opening a terminal needs zsh)'])
   await ui.unmount()
 })
 

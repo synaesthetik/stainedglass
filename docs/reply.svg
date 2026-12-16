@@ -80,14 +80,19 @@
 <text x="421.2" y="233" fill="#c8ccd4" textLength="50.4" lengthAdjust="spacingAndGlyphs">drain.</text>
 <text x="950.4" y="233" fill="#e5a04b" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
 <text x="34.8" y="251" fill="#e5a04b" textLength="924.0" lengthAdjust="spacingAndGlyphs">└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘</text>
-<text x="34.8" y="287" fill="#3d7a3d" textLength="25.2" lengthAdjust="spacingAndGlyphs">```</text>
-<text x="60.0" y="287" fill="#6e6e6e" textLength="33.6" lengthAdjust="spacingAndGlyphs">bash</text>
-<text x="34.8" y="305" fill="#ffffff" font-weight="bold" textLength="58.8" lengthAdjust="spacingAndGlyphs">kubectl</text>
-<text x="102.0" y="305" fill="#c8ccd4" textLength="58.8" lengthAdjust="spacingAndGlyphs">rollout</text>
-<text x="169.2" y="305" fill="#c8ccd4" textLength="50.4" lengthAdjust="spacingAndGlyphs">status</text>
-<text x="228.0" y="305" fill="#c8ccd4" textLength="151.2" lengthAdjust="spacingAndGlyphs">deploy/api-gateway</text>
-<text x="387.6" y="305" fill="#3ec2e0" textLength="117.6" lengthAdjust="spacingAndGlyphs">--timeout=120s</text>
-<text x="34.8" y="323" fill="#3d7a3d" textLength="25.2" lengthAdjust="spacingAndGlyphs">```</text>
+<text x="34.8" y="287" fill="#e5a04b" textLength="8.4" lengthAdjust="spacingAndGlyphs">┌</text>
+<text x="51.6" y="287" fill="#6e6e6e" textLength="33.6" lengthAdjust="spacingAndGlyphs">bash</text>
+<text x="93.6" y="287" fill="#e5a04b" textLength="831.6" lengthAdjust="spacingAndGlyphs">───────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="933.6" y="287" fill="#46a758" textLength="8.4" lengthAdjust="spacingAndGlyphs">▶</text>
+<text x="950.4" y="287" fill="#e5a04b" textLength="8.4" lengthAdjust="spacingAndGlyphs">┐</text>
+<text x="34.8" y="305" fill="#e5a04b" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="51.6" y="305" fill="#ffffff" font-weight="bold" textLength="58.8" lengthAdjust="spacingAndGlyphs">kubectl</text>
+<text x="118.8" y="305" fill="#c8ccd4" textLength="58.8" lengthAdjust="spacingAndGlyphs">rollout</text>
+<text x="186.0" y="305" fill="#c8ccd4" textLength="50.4" lengthAdjust="spacingAndGlyphs">status</text>
+<text x="244.8" y="305" fill="#c8ccd4" textLength="151.2" lengthAdjust="spacingAndGlyphs">deploy/api-gateway</text>
+<text x="404.4" y="305" fill="#3ec2e0" textLength="117.6" lengthAdjust="spacingAndGlyphs">--timeout=120s</text>
+<text x="950.4" y="305" fill="#e5a04b" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="34.8" y="323" fill="#e5a04b" textLength="924.0" lengthAdjust="spacingAndGlyphs">└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘</text>
 <text x="34.8" y="359" fill="#d6409f" textLength="8.4" lengthAdjust="spacingAndGlyphs">┌</text>
 <text x="51.6" y="359" fill="#c8ccd4" font-weight="bold" textLength="42.0" lengthAdjust="spacingAndGlyphs">Which</text>
 <text x="102.0" y="359" fill="#c8ccd4" font-weight="bold" textLength="50.4" lengthAdjust="spacingAndGlyphs">should</text>
