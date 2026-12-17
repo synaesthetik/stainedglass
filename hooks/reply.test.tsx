@@ -55,9 +55,17 @@ test('a later block of the same reply has no bullet', async ($, on) => {
   await ui.unmount()
 })
 
-test('a summary row stays the engine row', async ($, on) => {
-  const ui = await mount($, on, 'Summed up.', { isSummary: true })
-  expect(await texts(ui)).toBe('engine Summed up.')
+test('a summary row is a muted gray box with a rounded outline, titled summary, and the title copies the summary', async ($, on) => {
+  const seen = clipboard(on)
+  const ui = await mount($, on, 'Summed up the `plan` output.', { isSummary: true })
+  expect(await texts(ui)).not.toContain('engine')
+  expect(await borders(ui)).toEqual(['gray'])
+  const box = (await ui.findAll({ type: 'Box' })).find((b: any) => b.props.borderStyle)
+  expect(box.props.borderStyle).toBe('round')
+  expect(await seg(ui, /^Summed up the plan output\.$/)).toContainEqual(expect.objectContaining({ dimColor: true }))
+  expect(await titled(ui, 'summary')).toEqual(expect.objectContaining({ dimColor: true }))
+  await $.ui.press({ plugin: 'stainedglass', key: 'copy:block-0' })
+  expect(seen.copied).toEqual(['Summed up the `plan` output.'])
   await ui.unmount()
 })
 

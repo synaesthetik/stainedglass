@@ -1,6 +1,6 @@
 export type Style = 'id' | 'range' | 'measure' | 'heading' | 'ok' | 'warn' | 'bad' | 'info' | 'border' | 'banner' | 'key' | 'exit' | 'added' | 'removed'
   | 'code' | 'path' | 'strong' | 'em' | 'link' | 'header' | 'bullet'
-  | 'keyword' | 'string' | 'number' | 'constant' | 'comment' | 'command' | 'flag' | 'variable' | 'operator' | 'field' | 'literal' | 'hunk' | 'count' | 'lead' | 'decision' | 'plan' | 'find' | 'change' | 'frame' | 'risk' | 'fence'
+  | 'keyword' | 'string' | 'number' | 'constant' | 'comment' | 'command' | 'flag' | 'variable' | 'operator' | 'field' | 'literal' | 'hunk' | 'count' | 'lead' | 'decision' | 'plan' | 'find' | 'change' | 'frame' | 'risk' | 'fence' | 'summary'
   | 'mark' | 'reply' | 'heat0' | 'heat1' | 'heat2' | 'heat3' | 'heat4'
 export type Seg = { text: string; style?: Style }
 export type Line = Seg[]
@@ -83,6 +83,7 @@ export const TEXT_PROPS: Record<Style, { color?: string; backgroundColor?: strin
   frame: { color: '#b8a557' },
   risk: { color: '#e5a04b' },
   fence: { color: '#3d7a3d' },
+  summary: { color: 'gray' },
   mark: { color: '#f0d58a', backgroundColor: '#4a3d1c' },
   reply: { color: '#1c1c1c', backgroundColor: '#56b6c2', bold: true },
   heat0: { color: 'whiteBright', backgroundColor: '#22344a' },
