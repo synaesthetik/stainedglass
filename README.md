@@ -117,3 +117,9 @@ A plugin loaded from a folder reloads in every running session when its files ch
 git -C ~/code/stainedglass worktree add --detach ~/code/stainedglass-live origin/main
 export CLAUDE_CODE_PLUGIN_DIRS="$HOME/code/stainedglass-live"
 ```
+
+`scripts/readme-images/render.sh` re-renders `docs/reply.svg` and `docs/show.svg` from a live session. It needs `pyte` (`PYTHON=` picks the interpreter) and draws with whatever `CLAUDE_CODE_PLUGIN_DIRS` loads; colours picked in `/stainedglass-configure` are set aside for the capture and put back after:
+
+```bash
+CLAUDE_CODE_PLUGIN_DIRS="$PWD" scripts/readme-images/render.sh
+```
