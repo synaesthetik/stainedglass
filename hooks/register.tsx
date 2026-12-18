@@ -18,7 +18,7 @@ import type { Anchor } from './anchors'
 import type { Turn } from './arc'
 import type { Io, Snapshot } from './progress'
 import { overview } from './overview'
-import { applyColours, arrow, choicesFor, defaultOf, GROUPS, ROLES, stepColour, STOPS } from './colours'
+import { applyColours, arrow, choicesFor, defaultOf, GROUPS, ROLES, textOn } from './colours'
 import type { Role } from './colours'
 import type { Row } from './overview'
 import type { Tone } from './sections'
@@ -1141,13 +1141,15 @@ export const register: Register = (on, options) => {
 
   // The key is taken at once and the work runs after: a key hook that holds past 50 ms lets the key go on.
   on('ui.key', { requestId: CONFIGURE }, async ($, e, next) => {
-    const did = arrow(focused, e.key)
+    const did = arrow(focused, e.key, openRole)
     if (!did) return next(e)
     const row = focused
+    const role = openRole
     void (async () => {
       if ('focus' in did) return $.ui.focus({ requestId: CONFIGURE, key: did.focus })
-      const role = ROLES.find(r => `colour:${r.style}` === row)
-      if (role) return pickColour($, role.style, stepColour(role, ((await read($, draft)) ?? {})[role.style] ?? defaultOf(role), did.step))
+      if ('open' in did) return openList($, did.open)
+      if ('pick' in did) return pickFromList($, role!, did.pick)
+      if ('close' in did) return closeList($, role!)
       if (row === 'anchors' || row === 'highlight') return flip($, row, !((await read($, switches)) ?? { anchors: anchorsOn, highlight: true })[row])
     })().catch(() => undefined)
     return {}
@@ -1174,6 +1176,26 @@ async function tint($: any) {
 
 const CONFIGURE = 'configure'
 let focused: string | undefined
+// The colour row whose list is open, if any: kept here for the key hook, which must answer at once, and in
+// `picking` so the pane redraws with the list.
+let openRole: string | undefined
+const picking = atom({ plugin: 'stainedglass', key: 'picking' } as const, '')
+
+async function openList($: any, style: string) {
+  const role = ROLES.find(r => r.style === style)!
+  openRole = style
+  await update($, picking, () => style)
+  await $.ui.focus({ requestId: CONFIGURE, key: `pick:${style}:${((await read($, draft)) ?? {})[style] ?? defaultOf(role)}` })
+}
+async function closeList($: any, style: string) {
+  openRole = undefined
+  await update($, picking, () => '')
+  await $.ui.focus({ requestId: CONFIGURE, key: `colour:${style}` })
+}
+async function pickFromList($: any, style: string, value: string) {
+  await pickColour($, style, value)
+  await closeList($, style)
+}
 let anchorsOn = false
 const switches = atom({ plugin: 'stainedglass', key: 'switches' } as const, { anchors: false, highlight: true })
 
@@ -1202,6 +1224,7 @@ async function drawConfigure($: any, e: any) {
   const picked = (await read($, draft)) ?? {}
   applyColours(picked)
   const { anchors: anchorsOn, highlight: highlightOn } = (await read($, switches)) ?? { anchors: false, highlight: true }
+  const open = (await read($, picking)) || undefined
   const sample = (r: Role) =>
     r.part === 'backgroundColor' ? <Text {...TEXT_PROPS[r.style]}> {r.label} </Text> : <Text {...TEXT_PROPS[r.style]}>{'━━ ' + r.label}</Text>
   return (
@@ -1211,15 +1234,27 @@ async function drawConfigure($: any, e: any) {
           <Text {...TEXT_PROPS.heading}>{g.title}</Text>
           {g.roles.map(r => {
             const current = picked[r.style] ?? defaultOf(r)
+            const swatch = (value: string) =>
+              r.part === 'backgroundColor' ? <Text backgroundColor={value} color={textOn(value)}>{` ${value} `}</Text> : <Text color={value}>{`━━ ${value}`}</Text>
             return (
-              <Box key={r.style} flexDirection="row">
-                <Box width={18}>{sample(r)}</Box>
-                <Select
-                  key={`colour:${r.style}`}
-                  options={choicesFor(r, current).map(value => ({ value, label: value === defaultOf(r) ? `${value} (default)` : value }))}
-                  value={current}
-                  onSelect={(value: string) => void pickColour($, r.style, value)}
-                />
+              <Box key={r.style} flexDirection="column">
+                <Button key={`colour:${r.style}`} plain onPress={() => void (open === r.style ? closeList($, r.style) : openList($, r.style)).catch(() => undefined)}>
+                  <Box flexDirection="row">
+                    <Box width={18}>{sample(r)}</Box>
+                    <Text>{`${current}${open === r.style ? '  ▾' : '  ▸'}`}</Text>
+                  </Box>
+                </Button>
+                {open === r.style
+                  ? choicesFor(r, current).map(value => (
+                      <Button key={`pick:${r.style}:${value}`} plain onPress={() => void pickFromList($, r.style, value).catch(() => undefined)}>
+                        <Text>
+                          {'    '}
+                          {swatch(value)}
+                          {`${value === current ? ' ✓' : ''}${value === defaultOf(r) ? ' (default)' : ''}`}
+                        </Text>
+                      </Button>
+                    ))
+                  : null}
               </Box>
             )
           })}
@@ -1234,7 +1269,7 @@ async function drawConfigure($: any, e: any) {
         <Box width={18}><Text>highlight guidance</Text></Box>
         <Select key="highlight" options={ON_OFF} value={highlightOn ? 'on' : 'off'} onSelect={(value: string) => void flip($, 'highlight', value === 'on')} />
       </Box>
-      <Text {...TEXT_PROPS.info}>↑↓ move · ←→ change · enter lists the choices · esc closes</Text>
+      <Text {...TEXT_PROPS.info}>↑↓ move · → or enter opens a colour's choices · enter or → picks · ← or esc goes back</Text>
       <Box flexDirection="row" gap={2}>
         <Button key="reset" label="Reset colours" onPress={async () => { await update($, draft, () => ({})); await $.store.set('colours', {}) }} />
         <Button key="done" label="Done" onPress={async () => { await applyPicks($); await $.ui.close({ id: CONFIGURE }) }} />

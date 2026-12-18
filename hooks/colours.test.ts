@@ -13,12 +13,22 @@ test('up and down move between the pane rows, stopping at the ends; with nothing
   expect(arrow('highlight', 'down')).toEqual({ focus: 'reset' })
 })
 
-test('left and right change the focused row; other keys and the buttons are left to the pane', () => {
-  expect(arrow('colour:find', 'right')).toEqual({ step: 1 })
+test('right opens a colour row\'s list; on a switch it flips it; left on a closed row and keys on the buttons are left to the pane', () => {
+  expect(arrow('colour:find', 'right')).toEqual({ open: 'find' })
   expect(arrow('anchors', 'left')).toEqual({ step: -1 })
+  expect(arrow('colour:find', 'left')).toBeNull()
   expect(arrow('reset', 'right')).toBeNull()
   expect(arrow('colour:find', 'return')).toBeNull()
   expect(arrow(undefined, 'right')).toBeNull()
+})
+
+test('in an open list up and down move between its choices, right picks, and left or escape closes it', () => {
+  const list = choicesFor(role('find'), 'blueBright')
+  expect(arrow(`pick:find:${list[0]}`, 'down', 'find')).toEqual({ focus: `pick:find:${list[1]}` })
+  expect(arrow(`pick:find:${list[0]}`, 'up', 'find')).toEqual({ focus: `pick:find:${list[0]}` })
+  expect(arrow('pick:find:magenta', 'right', 'find')).toEqual({ pick: 'magenta' })
+  expect(arrow('pick:find:magenta', 'left', 'find')).toEqual({ close: true })
+  expect(arrow('pick:find:magenta', 'escape', 'find')).toEqual({ close: true })
 })
 
 test('a colour steps through the default and the palette, wrapping at both ends', () => {

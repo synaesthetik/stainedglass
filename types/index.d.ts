@@ -57,6 +57,7 @@ declare module 'claude-code' {
       anchorOf: Record<string, string>
       colours: Record<string, string>
       draft: Record<string, string>
+      picking: string
       switches: { anchors: boolean; highlight: boolean }
     }
   }
