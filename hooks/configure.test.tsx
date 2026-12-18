@@ -37,9 +37,10 @@ test('/stainedglass-configure opens a focused pane with a colour picker for each
   await ($ as any).command.run({ command: 'stainedglass-configure', args: '' })
   expect(opened.map(o => [o.id, o.focus])).toEqual([['configure', true]])
   const ui = await pane($)
-  const keys = (await ui.findAll({ type: 'Select' })).map((s: any) => s.key)
-  expect(keys).toEqual(expect.arrayContaining(['colour:find', 'colour:change', 'colour:risk', 'colour:frame', 'colour:code', 'colour:mark', 'colour:reply', 'anchors', 'highlight']))
-  expect((await ui.find({ key: 'colour:find' }))?.props.value).toBe('blueBright')
+  const rows = (await ui.findAll({ type: 'Button' })).map((s: any) => s.key)
+  expect(rows).toEqual(expect.arrayContaining(['colour:find', 'colour:change', 'colour:risk', 'colour:frame', 'colour:code', 'colour:mark', 'colour:reply']))
+  expect((await ui.findAll({ type: 'Select' })).map((s: any) => s.key)).toEqual(['anchors', 'highlight'])
+  expect(await ui.find({ type: 'Text', text: /blueBright/ })).toBeTruthy()
   await ui.unmount()
 })
 
@@ -49,8 +50,13 @@ test('a colour picked in the pane is kept at once, and replies on screen take it
   const reply = await $.ui.mount(at('AssistantMessage', { text: FINDING, isFirstOfReply: true }))
   expect(await borders(reply)).toContain('blueBright')
   const ui = await pane($)
-  await ui.select({ key: 'colour:find', value: 'magenta' })
+  await ui.press({ key: 'colour:find' })
+  // The open list draws each choice in its own colour, the current one marked.
+  expect((await ui.findAll({ type: 'Text', text: /^━━ magenta$/ })).map((t: any) => t.props.color)).toEqual(['magenta'])
+  expect(await ui.find({ type: 'Text', text: /blueBright.*✓/ })).toBeTruthy()
+  await ui.press({ key: 'pick:find:magenta' })
   expect(store.get('colours')).toEqual({ find: 'magenta' })
+  expect(await ui.find({ key: 'pick:find:magenta' })).toBeFalsy()
   // Redrawing the whole transcript on every step clears the terminal, so the transcript waits for the close.
   expect(await borders(reply)).toContain('blueBright')
   await ui.press({ key: 'done' })

@@ -48,7 +48,7 @@ export const PALETTE = [...NAMES.flatMap(n => (n === 'gray' ? [n] : [n, `${n}Bri
 export const FILLS = ['#4a3d1c', '#4a2f1c', '#1f4a4f', '#1f3a5c', '#2e3d22', '#3d2645', '#4a2228', '#2e3440', ...HEXES]
 
 // Dark text on a bright fill, light text on a dark one.
-const textOn = (fill: string) => {
+export const textOn = (fill: string) => {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(fill.slice(i, i + 2), 16))
   return 0.299 * r! + 0.587 * g! + 0.114 * b! > 140 ? '#1c1c1c' : '#f0f0f0'
 }
@@ -76,12 +76,26 @@ export function stepColour(r: Role, current: string, by: number) {
 
 // The configure pane's rows, top to bottom, by element key.
 export const STOPS = [...ROLES.map(r => `colour:${r.style}`), 'anchors', 'highlight', 'reset', 'done']
-const STEPPED = new Set(STOPS.filter(k => k !== 'reset' && k !== 'done'))
 
-// What an arrow key does in the pane: move the focus to another row, or step the focused row's value.
-export function arrow(focused: string | undefined, key: string): { focus: string } | { step: number } | null {
+export type Arrow = { focus: string } | { step: number } | { open: string } | { pick: string } | { close: true }
+
+// What a key does in the pane. With every list closed, up and down move between rows, right opens a colour
+// row's list and left or right flips a switch. In an open list (`open` names its role, each choice keyed
+// `pick:<role>:<value>`) up and down move between choices, right picks, and left or escape closes it.
+export function arrow(focused: string | undefined, key: string, open?: string): Arrow | null {
+  if (open) {
+    const role = ROLES.find(r => r.style === open)!
+    const value = focused?.startsWith(`pick:${open}:`) ? focused.slice(`pick:${open}:`.length) : undefined
+    if (key === 'left' || key === 'escape') return { close: true }
+    if (key === 'right' && value) return { pick: value }
+    if (key !== 'up' && key !== 'down') return null
+    const list = choicesFor(role, value ?? defaultOf(role))
+    const at = value ? list.indexOf(value) : 0
+    return { focus: `pick:${open}:${list[Math.min(list.length - 1, Math.max(0, at + (key === 'down' ? 1 : -1)))]}` }
+  }
   const at = focused ? STOPS.indexOf(focused) : -1
   if (key === 'up' || key === 'down') return { focus: STOPS[at < 0 ? 0 : Math.min(STOPS.length - 1, Math.max(0, at + (key === 'down' ? 1 : -1)))]! }
-  if ((key === 'left' || key === 'right') && focused && STEPPED.has(focused)) return { step: key === 'right' ? 1 : -1 }
+  if (key === 'right' && focused?.startsWith('colour:')) return { open: focused.slice('colour:'.length) }
+  if ((key === 'left' || key === 'right') && (focused === 'anchors' || focused === 'highlight')) return { step: key === 'right' ? 1 : -1 }
   return null
 }
