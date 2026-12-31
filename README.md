@@ -40,6 +40,14 @@ A gauge with no target is progress: cyan while it fills, green when complete. A 
 
 Run it again to update; each earlier run keeps what it showed. If you already have a `/progress` of your own, it registers as `/stainedglass-progress`.
 
+**`/cmd-suggestions`** opens a pane listing the commands Claude asked you to run in this session, newest first, so you can find one again and see why you were given it. No model turn is spent.
+- **What counts:** fenced `bash`, `sh`, `shell` and `zsh` blocks in Claude's replies, text written between tool calls included, and slash commands or `! command` lines on their own in a plain fence or a line of inline code. Commands Claude ran itself, subagents' replies, output and code in other languages are left out, and so are examples and file excerpts: a block that opens with `#!`, or one led in by a line naming a file (`Add this to ~/.zshrc:`) or saying *for example*, *e.g.*, *looks like*, *contains* or *excerpt*.
+- **Each entry:** its title is the sentence that led into the command, or the section's title, or the first line of your message; inside is the command, highlighted as shell, and when it was suggested. The same command suggested again moves to the top with a count, such as `x3`.
+- **Copy and run:** click a title to copy the command. Shell commands also get the green ▶, which types the command into a new terminal without running it; slash commands are copy only.
+- **Lifetime:** the list updates while the pane is open and survives compaction. `/clear` empties it; `/resume` and `/branch` fill it from the conversation they load. Commands can hold secrets, so the list lives only in the session's state: never in the plugin's store, a file or a log.
+
+If you already have a `/cmd-suggestions`, it registers as `/stainedglass-cmd-suggestions`.
+
 **Anchors** (off by default). Claude can look up earlier work in a repo, across sessions.
 - **What is kept:** each turn that found something, asked for a decision, left work to do or committed becomes an anchor, `a1`, `a2` and so on. The first session reads them back from the repo's earlier transcripts. A dim `◆ a12 · slug` under a reply names its anchor, so "go back to a12" means the same turn to you and to Claude.
 - **Decisions:** when your reply settles a choice in your own words (a steer, a no, a constraint), Claude keeps it with the `anchor` tool, along with why.
