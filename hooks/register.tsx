@@ -13,6 +13,8 @@ import type { Piece } from './markdown'
 import { splitSections } from './sections'
 import { gather } from './progress'
 import { recordReply, recordTool, sessionRefs, startTurn } from './arc'
+import { fromMessages, merge, suggestionsIn, thisTurn } from './suggestions'
+import type { Suggestion } from './suggestions'
 import { addAnchor, anchorFrom, anchorIndex, nextNumber, pin, recall, turnsFromTranscript } from './anchors'
 import type { Anchor } from './anchors'
 import type { Turn } from './arc'
@@ -1046,6 +1048,14 @@ export const register: Register = (on, options) => {
     const highlight = (await $.store.get('highlight').catch(() => undefined)) !== false
     await update($, switches, () => ({ anchors: anchorsOn, highlight }))
     await $.command.register({ name: 'stainedglass-configure', description: "Choose stainedglass's colours and switch its features on or off", immediate: true }).catch(() => undefined)
+    for (const name of SUGGESTIONS_NAMES) {
+      try {
+        await $.command.register({ name, description: 'The commands Claude asked you to run in this session, to find, copy or run again', immediate: true })
+        suggestionsName = name
+        break
+      } catch {}
+    }
+    if (!(await read($, suggestions))?.isFilled) await fillSuggestions($).catch(() => undefined)
     for (const name of PROGRESS_NAMES) {
       try {
         await $.command.register({ name, description: 'Where this work stands: what shipped, what is in review and what is still to do', immediate: true })
@@ -1082,6 +1092,12 @@ export const register: Register = (on, options) => {
     return {}
   })
 
+  on('command.run', { command: SUGGESTIONS_NAMES }, async ($, e, next) => {
+    if (e.command !== suggestionsName) return next(e)
+    await $.ui.open({ id: SUGGESTIONS, title: 'Commands', focus: true, closeOnEscape: true })
+    return {}
+  }).catch(($, e, next) => next(e))
+
   on('command.run', async ($, e, next) => {
     if (!progressName || e.command !== progressName) return next(e)
     return { text: await runProgress($), isTextDisplayOnly: true as const }
@@ -1092,7 +1108,11 @@ export const register: Register = (on, options) => {
   on('command.run', { command: ['clear', 'resume', 'branch'] }, async ($, e, next) => {
     const session = await $.session.id()
     const result = await next(e)
-    if ((await $.session.id()) !== session) await update($, raisesProse, () => false)
+    if ((await $.session.id()) !== session) {
+      await update($, raisesProse, () => false)
+      if (e.command === 'clear') await update($, suggestions, () => ({ list: [], isFilled: true }))
+      else await fillSuggestions($).catch(() => undefined)
+    }
     return result
   }).catch(($, e, next) => next(e))
 
@@ -1116,6 +1136,7 @@ export const register: Register = (on, options) => {
     if (!e.agentId && typeof e.answer === 'string') {
       await update($, arc, turns => recordReply(turns ?? [], e.answer, now))
       await keepAnchor($, e.answer).catch(() => undefined)
+      await recordSuggestions($, e.answer, now).catch(() => undefined)
     }
     return done
   }).catch(($, e, next) => next(e))
@@ -1161,6 +1182,78 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'Pane', requestId: CONFIGURE }, ($, e) => drawConfigure($, e))
+
+  on('ui.render', { component: 'Pane', requestId: SUGGESTIONS }, ($, e) => drawSuggestions($, e))
+}
+
+// The commands Claude asked the person to run, newest first. Session state only: a command may hold a secret
+// or a private name, so it never goes to $.store, a file or a log. `isFilled` says the list has taken in the
+// transcript so far, so a reload or a second session.start does not count a command twice.
+const SUGGESTIONS = 'cmd-suggestions'
+const SUGGESTIONS_NAMES = ['cmd-suggestions', 'stainedglass-cmd-suggestions']
+const TURN_MESSAGES = 400
+let suggestionsName: string | undefined
+const suggestions = atom({ plugin: 'stainedglass', key: 'suggestions' } as const, { list: [] as Suggestion[], isFilled: false }, { shape: 'suggestions-1' })
+
+async function fillSuggestions($: EngineInterface) {
+  const messages = await $.session.messages()
+  const list = 'deny' in messages ? [] : fromMessages(messages)
+  await update($, suggestions, () => ({ list, isFilled: true }))
+}
+
+// The whole turn is read back, not only `answer`, which holds the turn's last text alone: a command written
+// before a tool call would be missed.
+async function recordSuggestions($: EngineInterface, answer: string, at: number) {
+  const messages = await $.session.messages({ last: TURN_MESSAGES })
+  const turn = 'deny' in messages ? { prompt: '', replies: [answer] } : thisTurn(messages)
+  const found = turn.replies.flatMap(reply => suggestionsIn(reply, turn.prompt))
+  await update($, suggestions, s => ({ list: merge(s?.list ?? [], found, at), isFilled: true }))
+}
+
+const clockOf = (at: number) => {
+  const d = new Date(at)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+const cut = (text: string, room: number) => ([...text].length <= room ? text : `${[...text].slice(0, Math.max(1, room - 1)).join('')}…`)
+
+function suggestionBox(s: Suggestion, outer: number): Bordered {
+  const inner = outer - 4
+  const code = highlight('bash', s.command).flatMap(l => wrap(l, inner))
+  const when: Line = [{ text: `${s.at === undefined ? 'earlier' : clockOf(s.at)}${s.count > 1 ? ` · x${s.count}` : ''}`, style: 'info' }]
+  const run = s.kind === 'shell' ? s.command : s.kind === 'bang' ? s.command.replace(/^!\s*/, '') : undefined
+  const room = outer - (run ? 9 : 5)
+  return { body: [...code, when], border: 'border', title: titleLabel(cut(s.intent || s.command.split('\n')[0]!, room), 'heading'), copy: s.command, ...(run ? { run } : {}) }
+}
+
+async function drawSuggestions($: EngineInterface, e: any) {
+  const { Box, Text } = $.ui.resolve(e) as any
+  const list = (await read($, suggestions))?.list ?? []
+  const outer = Math.max(24, (e.props.bodyColumns ?? 60) - 4)
+  const head = (
+    <Text wrap="truncate-end">
+      <Text {...TEXT_PROPS.heading}>{`Commands · ${list.length}`}</Text>
+      <Text {...TEXT_PROPS.info}>{'   newest first'}</Text>
+    </Text>
+  )
+  if (!list.length)
+    return (
+      <Box flexDirection="column" paddingLeft={1}>
+        {head}
+        <Text> </Text>
+        <Text>No commands yet.</Text>
+        <Text {...TEXT_PROPS.info}>Commands Claude asks you to run will show up here, newest first.</Text>
+      </Box>
+    )
+  return (
+    <Box flexDirection="column" paddingLeft={1}>
+      {head}
+      <Box overflowY="scroll" flexDirection="column" paddingRight={3}>
+        {list.map((s, i) => drawBordered($, e, suggestionBox(s, outer), outer, { key: `s${i}` }))}
+      </Box>
+      <Text {...TEXT_PROPS.info} wrap="truncate-end">↑↓ scroll · click a title to copy · ▶ opens a terminal · esc closes</Text>
+    </Box>
+  )
 }
 
 // Colours picked in /stainedglass-configure. Every drawing reads `colours` first, so a write repaints the whole

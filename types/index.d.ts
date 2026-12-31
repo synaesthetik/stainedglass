@@ -39,6 +39,10 @@ export type Anchor = {
   source?: 'claude'
   text: string
 }
+export type SuggestionKind = 'shell' | 'slash' | 'bang'
+// A command Claude asked the person to run, newest first in /cmd-suggestions. `at` is absent on one filled
+// from the transcript, whose rows carry no time. Kept in session state only: a command may hold a secret.
+export type Suggestion = { command: string; kind: SuggestionKind; intent: string; at?: number; count: number }
 export type Choice = { key: string; label: string; detail?: string; recommended?: boolean }
 // One unit of a frame: a sentence, a list item's sentence, a table row, an option or a fenced block, drawn on
 // lines of its own. A table rule or the blank line between pieces has an empty source. `id` is unique in the reply.
@@ -53,6 +57,7 @@ declare module 'claude-code' {
       tasks: Shaped<Task[]>
       progress: Shaped<Record<string, Progress>>
       arc: Shaped<Turn[]>
+      suggestions: Shaped<{ list: Suggestion[]; isFilled: boolean }>
       prose: boolean
       anchorOf: Record<string, string>
       colours: Record<string, string>
